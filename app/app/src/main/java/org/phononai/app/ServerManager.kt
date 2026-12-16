@@ -511,6 +511,8 @@ class ServerManager(
         add("--prio-batch"); add(plan.prioBatch.toString())
         add("-np"); add("1")
         add("-fa"); add("on")
+        // Master defaults fit on, which aborts spill-sized models; the app's plan is the authority.
+        add("-fit"); add("off")
         add("--jinja")
         add("--reasoning"); add(if (settings.reasoning) "on" else "off")
         add("--alias"); add(settings.alias)
