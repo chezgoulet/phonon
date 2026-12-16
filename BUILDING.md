@@ -61,8 +61,8 @@ artifacts are built from it before Gradle runs.
 
     git submodule update --init --recursive
 
-Pinned engine revision: **`797de63b2fa7396dcc8caca76834c699ac84e1c3`**
-(`797de63`, "hexagon: add support for Q1_0 and Q2_0"). Do not float a branch;
+Pinned engine revision: **`e9be3d8f6701ee7ef1989ebaa337639817f68d2d`**
+(`e9be3d8`). Do not float a branch;
 the measured numbers in `docs/performance.md` belong to this revision.
 
 ### Building the native artifacts
@@ -123,7 +123,7 @@ F-Droid- and GitHub-signed APKs to have different signatures.
 | Gradle       | wrapper in `app/`, distribution pinned             |
 | CMake / Ninja| 3.22.1 / Ninja (provided by AGP + SDK)             |
 | ABI          | arm64-v8a                                          |
-| llama.cpp    | `797de63b2fa7396dcc8caca76834c699ac84e1c3`         |
+| llama.cpp    | `e9be3d8f6701ee7ef1989ebaa337639817f68d2d`         |
 
 ## Validation before submitting
 
