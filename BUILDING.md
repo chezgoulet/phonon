@@ -7,7 +7,7 @@ detail for a contributor or an F-Droid buildserver to reproduce an APK.
 
 ```
 app/                                   Gradle project root (settings.gradle.kts)
-  build.gradle.kts                     plugin versions (AGP 8.7.3, Kotlin 1.9.24)
+  build.gradle.kts                     plugin versions (AGP 9.5.3, Kotlin 2.5.0)
   gradle.properties
   app/
     build.gradle.kts                    applicationId, ndkVersion, versionCode/Name
@@ -25,12 +25,12 @@ app/                                   Gradle project root (settings.gradle.kts)
 |----------------|--------------------------------------------------|
 | applicationId  | `org.phononai.app`                               |
 | namespace      | `org.phononai.app`                               |
-| compileSdk     | 35                                               |
+| compileSdk     | 37.1                                             |
 | targetSdk      | 35                                               |
 | minSdk         | 31 (Android 12)                                  |
 | ABI            | `arm64-v8a` only                                 |
 | Java/Kotlin    | 17                                               |
-| AGP / Kotlin   | 8.7.3 / 1.9.24                                   |
+| AGP / Kotlin   | 9.5.3 / 2.5.0                                   |
 | versionCode    | 1                                                |
 | versionName    | 0.1.0                                            |
 
@@ -38,7 +38,7 @@ app/                                   Gradle project root (settings.gradle.kts)
 
 * **JDK 17** (source/target 17). F-Droid's buildserver provides a FOSS JDK; do
   not require Oracle JDK.
-* **Android SDK**, platform 35 and build-tools matching AGP 8.7.3.
+* **Android SDK**, platform 37.1 and build-tools matching AGP 9.5.3.
 * **Android NDK `30.0.16138531`** as pinned in `app/app/build.gradle.kts`
   (`ndkVersion`).
 
@@ -118,7 +118,7 @@ F-Droid- and GitHub-signed APKs to have different signatures.
 | Component    | Version / value                                    |
 |--------------|----------------------------------------------------|
 | JDK          | 17                                                 |
-| Android SDK  | platform 35, build-tools for AGP 8.7.3             |
+| Android SDK  | platform 37.1, build-tools for AGP 9.5.3           |
 | Android NDK  | `30.0.16138531` (r30-rc1), pinned and measured     |
 | Gradle       | wrapper in `app/`, distribution pinned             |
 | CMake / Ninja| 3.22.1 / Ninja (provided by AGP + SDK)             |
