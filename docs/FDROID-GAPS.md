@@ -7,7 +7,7 @@ the repository.
 ## Closed
 
 - **Native code is built from source.** llama.cpp is a pinned submodule at
-  `third_party/llama.cpp`, commit `797de63b2fa7396dcc8caca76834c699ac84e1c3`.
+  `third_party/llama.cpp`, commit `e9be3d8f6701ee7ef1989ebaa337639817f68d2d`.
   `app/build-native.sh` builds it for `arm64-v8a` with `GGML_CPU_REPACK=ON` and
   installs the artifacts into `jniLibs`. Nothing prebuilt is committed;
   `jniLibs/` and `.native-build/` are ignored.

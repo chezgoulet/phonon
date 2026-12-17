@@ -251,13 +251,43 @@ class DeviceAgnosticTest {
 
     @Test
     fun aNewEngineRevisionInvalidatesTheStoredProfile() {
-        val json = profileJson("797de63")
+        val current = SocTuning.ENGINE_REV
+        val json = profileJson(current)
         // Same revision: applied. A rebuild: not applied, and the stale revision
         // is reported so the UI can ask for a re-run.
-        assertNotNull(SocTuning.lookup(json, "Tensor G2", "797de63"))
+        assertNotNull(SocTuning.lookup(json, "Tensor G2", current))
         assertNull(SocTuning.lookup(json, "Tensor G2", "abcdef0"))
-        assertEquals("797de63", SocTuning.staleEngineRev(json, "Tensor G2", "abcdef0"))
-        assertNull(SocTuning.staleEngineRev(json, "Tensor G2", "797de63"))
+        assertEquals(current, SocTuning.staleEngineRev(json, "Tensor G2", "abcdef0"))
+        assertNull(SocTuning.staleEngineRev(json, "Tensor G2", current))
+    }
+
+    private fun pinnedSubmoduleCommit(): String? {
+        var dir = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(6) {
+            if (java.io.File(dir, ".git").exists() && java.io.File(dir, ".gitmodules").isFile) {
+                return try {
+                    val proc = ProcessBuilder(
+                        "git", "-C", dir.absolutePath, "rev-parse", "HEAD:third_party/llama.cpp",
+                    ).redirectErrorStream(true).start()
+                    val out = proc.inputStream.bufferedReader().readText().trim()
+                    if (proc.waitFor() == 0 && Regex("[0-9a-f]{40}").matches(out)) out else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            dir = dir.parentFile ?: return null
+        }
+        return null
+    }
+
+    @Test
+    fun engineRevMatchesThePinnedSubmoduleRevision() {
+        val pin = pinnedSubmoduleCommit()
+        org.junit.Assume.assumeTrue("git checkout with the submodule gitlink is unavailable", pin != null)
+        assertTrue(
+            "SocTuning.ENGINE_REV (${SocTuning.ENGINE_REV}) must be a prefix of the pinned commit $pin",
+            pin!!.startsWith(SocTuning.ENGINE_REV),
+        )
     }
 
     @Test

@@ -8,7 +8,7 @@
 # (libggml-cpu-android_armv8.0_1.so and friends): llama.cpp dlopens the best one
 # for the running CPU at load time, so every variant must ship in the APK.
 #
-# Defaults to the measured Pixel 7 build on this host: llama.cpp 797de63
+# Defaults to the measured Pixel 7 build on this host: llama.cpp e9be3d8
 # built with GGML_CPU_REPACK=ON so Q4_K weights are repacked for ARM.
 set -euo pipefail
 

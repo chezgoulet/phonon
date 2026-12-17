@@ -9,7 +9,7 @@ https://github.com/ggml-org/llama.cpp
 Licence: MIT
 Bundled as the inference engine (libllama, libggml, libmtmd and llama-server),
 built from source for Android arm64 from the pinned submodule at
-third_party/llama.cpp, revision 797de63b2fa7396dcc8caca76834c699ac84e1c3.
+third_party/llama.cpp, revision e9be3d8f6701ee7ef1989ebaa337639817f68d2d.
 
 MIT License
 

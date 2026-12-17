@@ -123,7 +123,7 @@ class SocTuning(private val settings: Settings) {
          * pinned submodule, see docs/FDROID-GAPS.md). Bump it when the submodule
          * moves: profiles measured against the old binary are then rejected.
          */
-        const val ENGINE_REV = "797de63"
+        const val ENGINE_REV = "e9be3d8"
 
         /** The decode configs the sweep tries, in order. */
         fun decodeConfigs(fastClusterRange: String): List<DecodeConfig> {
