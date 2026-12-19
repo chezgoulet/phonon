@@ -157,6 +157,7 @@ requires `Authorization: Bearer <key>`.
 | Method | Path | Behaviour |
 |---|---|---|
 | GET | `/health` | JSON; 200 only in `ready`, 503 otherwise |
+| GET | `/metrics` | Prometheus text exposition; requires the API key when one is set |
 | GET | `/v1/models` | proxied to llama-server |
 | POST | `/model/download` | `{"url": "..."}` or `{"id": "<catalog id>", "force": true}`; 202 accepted, 200 with a memory warning, 409 on a hard refusal or an active download |
 | GET | `/model/download` | progress JSON |
@@ -165,7 +166,70 @@ requires `Authorization: Bearer <key>`.
 | POST | `/settings` | partial update; validates thresholds, ports and `bind_address` |
 | POST | `/debug/evict` | debug builds only, test instrument: ask the kernel to drop the model file's clean page cache; 404 in release |
 | GET | `/logs` | ring buffer, text/plain |
+| POST | `/api/*` | Ollama-compatible surface for Home Assistant; `/api/chat` shares the completion slot |
 | * | `/v1/*` | raw HTTP proxy to the configured bind address / backend port |
+
+### Queue depth and `Retry-After`
+
+llama-server has one slot. Completion requests (`/v1/chat/completions`,
+`/v1/completions`, `/v1/embeddings`, `/api/chat`) are admitted by a bounded
+queue: one runs and one waits. A third request is refused immediately with
+HTTP 429, `{"error":"server busy","retry_after_s":N,"estimated_wait_s":...}`
+and a `Retry-After: N` header. A queued request is bounded too: if the active
+slot stalls past the wait budget, it gets the same 429 instead of hanging.
+
+The estimate uses this node's observed completion durations; until one has
+completed it uses the 30 s agent-turn baseline measured on the reference phone.
+`/health` carries `requests_in_flight`, `queue_depth` and
+`queue_wait_estimate_s` so the UI and a gateway can see the wait before asking.
+During a settings reload, control routes answer 503 with the same computed
+`Retry-After`/`retry_after_s` pair, based on observed reload durations or the
+120 s settle bound until one has completed.
+
+### Capabilities
+
+`/health` and the LiteLLM registration body's `model_info` carry the same
+additive capability fields:
+
+| Field | Meaning |
+|---|---|
+| `context_window` | Context size llama-server was launched with |
+| `supports_tools` | True only when the served model's GGUF chat template advertises tool support; false when unsupported or not established |
+| `model_family` | `qwen`, `gemma`, `minicpm`, `granite`, `nemotron` or the filename fallback |
+| `speed_band` | `fast` (>= 8 tok/s), `medium` (>= 4), `slow` (< 4) or `unknown` |
+| `speed_source` | `measured` on this device (live decode, stored tuning or benchmark), `estimated` from the catalog's reference-device run, or `unknown` |
+| `speed_decode_tps` | The measured or estimated decode figure behind the band, omitted when unknown |
+
+### Metrics
+
+`GET /metrics` returns Prometheus text exposition (`# HELP`, `# TYPE`,
+`name value`), authenticated like the other control routes while `/health`
+stays open:
+
+- `phonon_requests_total`, `phonon_requests_in_flight`, `phonon_queue_depth`,
+  `phonon_queue_estimated_wait_seconds`
+- `phonon_tokens_in_total`, `phonon_tokens_out_total` — from llama-server
+  `usage` or `timings` (`prompt_tokens`/`prompt_n`, `completion_tokens`/`predicted_n`)
+- `phonon_ttft_seconds`, `phonon_ttft_samples_total` — proxy-measured first
+  streamed content token, or `timings.prompt_ms` for a non-streaming response
+- `phonon_decode_tokens_per_second`, `phonon_prompt_tokens_per_second` — last
+  `timings.predicted_per_second` / `prompt_per_second` reported by the engine
+- `phonon_slot_cache_hits_total` (responses with `timings.cache_n > 0`) and
+  `phonon_slot_cache_tokens_total` (`cache_n` tokens reused)
+- `phonon_battery_temperature_celsius`,
+  `phonon_battery_state_of_charge_percent`, `phonon_thermal_status`,
+  `phonon_thermal_paused`
+
+A quantity llama-server has not reported yet is omitted, never rendered as a
+hard-coded zero; non-finite samples are omitted too. A streaming response
+without `stream_options.include_usage` may have no token/timing fields; then
+the counters stay unchanged for it.
+
+Ollama `/api/chat` traffic shares the completion slot and its finished requests
+count in `phonon_requests_total`, but its translated NDJSON relay is not scanned
+like the `/v1` proxy. Token counters, TTFT, decode/prefill rates and slot-cache
+metrics therefore exclude `/api/chat` traffic rather than inventing values for
+it.
 
 `POST /model/download` separates two memory outcomes. A model that fits the
 hardware but not the memory free at that instant does not start: the response is
@@ -180,9 +244,9 @@ fit the memory available at load time.
 The proxy forwards the method, path, query and body; streams chunked responses
 as they arrive (SSE works); injects `Authorization: Bearer <api-key>` only when
 an API key is configured and the client sent none; and returns 502/503 rather
-than hanging when the backend is absent. Non-streaming JSON responses are
-scanned for `timings` to fill `last_decode_tps` / `last_prompt_tps`; streaming
-timings are not captured (see caveats).
+than hanging when the backend is absent. JSON responses and captured SSE
+responses are scanned for `usage` / `timings` to fill `last_decode_tps`,
+`last_prompt_tps` and the `/metrics` engine gauges.
 
 With `bind_address` not loopback and no API key, neither listener is started on
 the requested address; `/server/start` returns 409 and `/health` reports
@@ -221,6 +285,23 @@ a restart.
 local interface. An API key is mandatory whenever it is not loopback; the
 activity will not save an unsafe combination, while `POST /settings` stores it
 and the next start is refused with a visible error. See [`lan.md`](lan.md).
+
+### Update banner (#371)
+
+On the first launch after a `versionCode` upgrade the app shows a wrapping
+change dialog titled "What changed in <versionName>" with the release note text
+and **Release notes** (`https://github.com/chezgoulet/phonon/releases/tag/v<versionName>`)
+and **Dismiss** buttons. Dismissing records the versionCode permanently; a fresh
+install (no earlier recorded versionCode) shows nothing.
+
+The text is not written in Kotlin: the Gradle task `generateVersionChangelog`
+reads `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (from the
+repo root) and emits `res/raw/update_changelog.txt` into a generated resource
+directory wired into every variant. If the file for the current versionCode is
+absent the task emits an empty resource, the build still succeeds, and the
+banner stays hidden. The last run versionCode and the dismissed versionCode are
+stored in SharedPreferences (`last_run_version_code`,
+`update_banner_dismissed_version`).
 
 ## Build and install
 

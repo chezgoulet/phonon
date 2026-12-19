@@ -48,8 +48,8 @@ GitHub matches a rebuild of the tag in all 120 non-signature entries, so the
   the user starts and for downloading model weights to the phone
 - No location, storage, contacts or telephony permissions
 - No tracking, no ads, no third-party analytics
-- NDK: 30.0.16138531 (r30-rc1) — please tell me if the buildserver cannot fetch
-  it; I will move to the stable r30 and re-measure before resubmitting
+- NDK: 30.0.16248370 (stable r30) — please tell me if the buildserver cannot
+  fetch it
 
 Release: https://github.com/chezgoulet/phonon/releases/tag/v0.1.18
 Reproducibility: https://github.com/chezgoulet/phonon/blob/main/docs/REPRODUCIBLE.md
@@ -67,5 +67,5 @@ cross-channel updates.
 Everything so far was built on our host and on GitHub runners. The buildserver
 is a different machine with a different SDK/NDK install; the first run is the
 real test of the recipe, not of the app. The two things most likely to need
-adjustment are the NDK version (an rc) and whether `prebuild`/`build` commands
-run from the repository root as written.
+adjustment are the NDK version and whether `prebuild`/`build` commands run
+from the repository root as written.

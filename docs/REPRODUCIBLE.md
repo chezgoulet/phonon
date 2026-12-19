@@ -17,6 +17,10 @@ sha256 2503a2d9175a36e0a6ba3231a345afbe133ccc5458318f18949c90565e6c734f
 commit 6a7af33, NDK 30.0.16138531
 ```
 
+That historical run used the then-pinned r30-rc1. The current pin is stable r30
+`30.0.16248370`; `.github/workflows/reproducible.yml` is the check that proves
+it with the new NDK.
+
 **Different machines** — the shipped `v0.1.18` APK, built on a GitHub runner,
 was compared entry by entry against a rebuild of the same tag on our own host:
 

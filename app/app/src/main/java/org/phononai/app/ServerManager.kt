@@ -491,40 +491,17 @@ class ServerManager(
         projector: File?,
         logFile: File,
         plan: PerfPlan,
-    ): List<String> = buildList {
-        add("-m"); add(model.absolutePath)
-        // A projector beside the weights turns the server multimodal. Its
-        // absence is why the app used to be text-only with vision models.
-        if (projector != null) {
-            add("--mmproj"); add(projector.absolutePath)
-        }
-        add("-c"); add(settings.contextSize.toString())
-        add("-t"); add(plan.threads.toString())
-        // Decode is bandwidth-bound and gains nothing from more threads; prefill
-        // is compute-bound and wants the mid and big cores too. Measured on a
-        // Pixel 7: -tb 4 lifted a 2,415-token prefill from 58 to 82 tok/s.
-        add("-tb"); add(plan.effectivePrefillThreads.toString())
-        if (plan.cpuRange.isNotBlank()) {
-            add("--cpu-range"); add(plan.cpuRange)
-        }
-        add("--prio"); add(plan.prio.toString())
-        add("--prio-batch"); add(plan.prioBatch.toString())
-        add("-np"); add("1")
-        add("-fa"); add("on")
-        add("--jinja")
-        add("--reasoning"); add(if (settings.reasoning) "on" else "off")
-        add("--alias"); add(settings.alias)
-        // The backend is loopback-only by design: the app's authenticated
-        // proxy is the single LAN listener. Binding it to the operator address
-        // exposed llama-server's unauthenticated /props and /metrics.
-        add("--host"); add("127.0.0.1")
-        add("--port"); add(settings.backendPort.toString())
-        add("--log-file"); add(logFile.absolutePath)
-        add("-lm"); add(settings.loadMode)
-        // No --api-key on the backend: argv is world-readable on Android, so the
-        // key would appear in `ps` for any shell user. The proxy enforces auth
-        // and the backend only listens on loopback.
-    }
+    ): List<String> = buildServerArgs(
+        model = model,
+        projector = projector,
+        logFile = logFile,
+        plan = plan,
+        contextSize = settings.contextSize,
+        reasoning = settings.reasoning,
+        alias = settings.alias,
+        backendPort = settings.backendPort,
+        loadMode = settings.loadMode,
+    )
 
     private fun waitForExit(gen: Int, p: Process) {
         val code = try {
@@ -793,4 +770,52 @@ class ServerManager(
         val DECODE_RE = Regex("\"predicted_per_second\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)")
         val PROMPT_RE = Regex("\"prompt_per_second\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)")
     }
+}
+
+/** Builds llama-server's argv; exposed to JVM tests so flags cannot drift silently. */
+internal fun buildServerArgs(
+    model: File,
+    projector: File?,
+    logFile: File,
+    plan: PerfPlan,
+    contextSize: Int,
+    reasoning: Boolean,
+    alias: String,
+    backendPort: Int,
+    loadMode: String,
+): List<String> = buildList {
+    add("-m"); add(model.absolutePath)
+    // A projector beside the weights turns the server multimodal. Its
+    // absence is why the app used to be text-only with vision models.
+    if (projector != null) {
+        add("--mmproj"); add(projector.absolutePath)
+    }
+    add("-c"); add(contextSize.toString())
+    add("-t"); add(plan.threads.toString())
+    // Decode is bandwidth-bound and gains nothing from more threads; prefill
+    // is compute-bound and wants the mid and big cores too. Measured on a
+    // Pixel 7: -tb 4 lifted a 2,415-token prefill from 58 to 82 tok/s.
+    add("-tb"); add(plan.effectivePrefillThreads.toString())
+    if (plan.cpuRange.isNotBlank()) {
+        add("--cpu-range"); add(plan.cpuRange)
+    }
+    add("--prio"); add(plan.prio.toString())
+    add("--prio-batch"); add(plan.prioBatch.toString())
+    add("-np"); add("1")
+    add("-fa"); add("on")
+    // Master defaults fit on, which aborts spill-sized models; the app's plan is the authority.
+    add("-fit"); add("off")
+    add("--jinja")
+    add("--reasoning"); add(if (reasoning) "on" else "off")
+    add("--alias"); add(alias)
+    // The backend is loopback-only by design: the app's authenticated
+    // proxy is the single LAN listener. Binding it to the operator address
+    // exposed llama-server's unauthenticated /props and /metrics.
+    add("--host"); add("127.0.0.1")
+    add("--port"); add(backendPort.toString())
+    add("--log-file"); add(logFile.absolutePath)
+    add("-lm"); add(loadMode)
+    // No --api-key on the backend: argv is world-readable on Android, so the
+    // key would appear in `ps` for any shell user. The proxy enforces auth
+    // and the backend only listens on loopback.
 }

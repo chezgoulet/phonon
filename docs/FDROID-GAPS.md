@@ -7,7 +7,7 @@ the repository.
 ## Closed
 
 - **Native code is built from source.** llama.cpp is a pinned submodule at
-  `third_party/llama.cpp`, commit `797de63b2fa7396dcc8caca76834c699ac84e1c3`.
+  `third_party/llama.cpp`, commit `e9be3d8f6701ee7ef1989ebaa337639817f68d2d`.
   `app/build-native.sh` builds it for `arm64-v8a` with `GGML_CPU_REPACK=ON` and
   installs the artifacts into `jniLibs`. Nothing prebuilt is committed;
   `jniLibs/` and `.native-build/` are ignored.
@@ -31,11 +31,11 @@ the repository.
 
 ## Open
 
-1. **NDK pin is a release candidate.** `30.0.16138531` is r30-rc1 and produced
-   every measured number. The buildserver must be able to fetch it; if it
-   cannot, move to stable `30.0.16248370` in `ndkVersion`,
-   `ANDROID_NDK_VERSION` and the metadata together, and re-run the benchmarks
-   before publishing figures.
+1. **NDK pin.** Stable r30 `30.0.16248370` is pinned in `ndkVersion`,
+   `ANDROID_NDK_VERSION` and the metadata. The buildserver still has to fetch
+   it; every measured number was produced with the previous r30-rc1
+   (`30.0.16138531`), so re-run the benchmarks before publishing figures
+   measured with a different NDK.
 2. **The metadata has not been submitted.** The draft is at
    [`fdroiddata/com.phononai.app.yml`](fdroiddata/com.phononai.app.yml) and is
    versioned with the app. It passes `fdroid lint` (fdroidserver 2.4.5, against

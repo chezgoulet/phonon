@@ -33,23 +33,22 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Pin the NDK. 30.0.16138531 is r30-rc1; prefer the stable r30 30.0.16248370
-  # unless the app requires the rc. Keep this in lockstep with
+  # Pin the NDK to stable r30. Keep this in lockstep with
   # app/app/build.gradle.kts (ndkVersion) and fdroiddata/…/com.phononai.app.yml (ndk:).
-  ANDROID_NDK_VERSION: '30.0.16138531'
+  ANDROID_NDK_VERSION: '30.0.16248370'
 
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (with submodules)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           submodules: recursive
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -70,8 +69,7 @@ jobs:
           SDKM="$(find "$SDK/cmdline-tools" -maxdepth 4 -name sdkmanager -type f | sort | tail -n1)"
           test -n "$SDKM" || { echo "::error::no sdkmanager"; exit 1; }
           yes | "$SDKM" --licenses > /dev/null || true
-          # The pinned NDK is an r30 release candidate, which lives on a preview channel.
-          "$SDKM" --channel=3 "ndk;${ANDROID_NDK_VERSION}"
+          "$SDKM" "ndk;${ANDROID_NDK_VERSION}"
           echo "ANDROID_NDK_HOME=$SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           ls "$SDK/ndk/${ANDROID_NDK_VERSION}" >/dev/null
 
@@ -189,7 +187,7 @@ jobs:
             echo "Release ${{ steps.ver.outputs.name }}" > "$RUNNER_TEMP/notes.txt"; fi
 
       - name: Create GitHub Release and attach APK
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: Phonon ${{ steps.ver.outputs.name }}
