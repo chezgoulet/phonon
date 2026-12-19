@@ -23,9 +23,9 @@ RepoType: git
 Repo: https://github.com/chezgoulet/phonon.git
 
 Builds:
-  - versionName: 0.2.2
-    versionCode: 22
-    commit: v0.2.2
+  - versionName: 0.3.0
+    versionCode: 23
+    commit: v0.3.0
     submodules: true
     # The engine is compiled from the pinned submodule during the build. It is
     # not a prebuilt library and nothing in jniLibs is committed.
@@ -43,13 +43,13 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 0.2.2
-CurrentVersionCode: 22
+CurrentVersion: 0.3.0
+CurrentVersionCode: 23
 
 # Reproducible builds are verified (docs/REPRODUCIBLE.md), so F-Droid can
 # publish the APK we sign instead of re-signing it. That keeps one signature
 # across GitHub Releases, Obtainium and F-Droid. The asset name in the release
-# for v0.2.2 is phonon-0.2.2-22-arm64-v8a.apk, which is what %v and %c expand
+# for v0.3.0 is phonon-0.3.0-23-arm64-v8a.apk, which is what %v and %c expand
 # to here.
 Binaries: https://github.com/chezgoulet/phonon/releases/download/v%v/phonon-%v-%c-arm64-v8a.apk
 AllowedAPKSigningKeys: 3ba90e38603769e78fc6fbad6cdf3b3a104527491ec4d5dff52b9ea14ce42837
