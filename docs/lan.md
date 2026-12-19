@@ -100,6 +100,7 @@ When a key is configured, every other route requires
 - `/model/*`
 - `/server/*`
 - `/logs`
+- `/metrics`
 - `/debug/*`
 
 Missing or wrong credentials return HTTP 401. When no key is configured and the

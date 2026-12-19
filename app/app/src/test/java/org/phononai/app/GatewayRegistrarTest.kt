@@ -145,13 +145,17 @@ class GatewayRegistrarTest {
         return String(buffer, 0, read, Charsets.UTF_8)
     }
 
-    private fun registrar(key: String = "sk-test-master") = LiteLlmRegistrar(
+    private fun registrar(
+        key: String = "sk-test-master",
+        capabilities: ModelCapabilities? = null,
+    ) = LiteLlmRegistrar(
         baseUrl = base,
         masterKey = key,
         modelName = "phone-abc12345",
         servedModel = "qwen3.5-2b",
         apiBase = "http://10.0.10.125:8080/v1",
         nodeKey = "node-key-value",
+        capabilities = capabilities,
     )
 
     /** One entry per id, all carrying this node's name. */
@@ -327,5 +331,55 @@ class GatewayRegistrarTest {
         assertNotNull(GatewayAddress.violation("http://8.8.8.8:4000"))
         assertNotNull(GatewayAddress.violation("ftp://10.0.0.2:4000"))
         assertNotNull(GatewayAddress.violation("not a url"))
+    }
+
+    @Test
+    fun `registration body carries the capability fields in model_info`() {
+        val caps = ModelCapabilities(
+            contextWindow = 32768,
+            supportsTools = true,
+            modelFamily = "qwen",
+            speedBand = "fast",
+            speedSource = "measured",
+            decodeTps = 14.01,
+        )
+        val result = registrar(capabilities = caps).register()
+        assertTrue(result is GatewayResult.Ok)
+        val info = JSONObject(bodies.last()).getJSONObject("model_info")
+        assertEquals(32768, info.getInt("context_window"))
+        assertTrue(info.getBoolean("supports_tools"))
+        assertEquals("qwen", info.getString("model_family"))
+        assertEquals("fast", info.getString("speed_band"))
+        assertEquals("measured", info.getString("speed_source"))
+        assertEquals(14.01, info.getDouble("speed_decode_tps"), 0.0001)
+    }
+
+    @Test
+    fun `updating an existing entry keeps capability metadata beside the id`() {
+        infoBody = info("id-1")
+        val caps = ModelCapabilities(
+            contextWindow = 16384,
+            supportsTools = true,
+            modelFamily = "gemma",
+            speedBand = "medium",
+            speedSource = "estimated",
+            decodeTps = 6.9,
+        )
+        val result = registrar(capabilities = caps).register()
+        assertTrue(result is GatewayResult.Ok)
+        val info = JSONObject(bodies.last()).getJSONObject("model_info")
+        assertEquals("id-1", info.getString("id"))
+        assertEquals(16384, info.getInt("context_window"))
+        assertEquals("gemma", info.getString("model_family"))
+        assertEquals("estimated", info.getString("speed_source"))
+    }
+
+    @Test
+    fun `speed bands are labelled and unknown when there is no figure`() {
+        assertEquals("fast", ModelCapabilities.bandFor(14.01))
+        assertEquals("medium", ModelCapabilities.bandFor(4.13))
+        assertEquals("slow", ModelCapabilities.bandFor(3.57))
+        assertEquals("unknown", ModelCapabilities.bandFor(null))
+        assertEquals("unknown", ModelCapabilities.bandFor(0.0))
     }
 }

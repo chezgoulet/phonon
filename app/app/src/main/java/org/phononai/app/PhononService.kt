@@ -35,6 +35,16 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
     private lateinit var benchmark: BenchmarkRunner
     private lateinit var socTuning: SocTuning
     private val requests = RequestTracker()
+    /**
+     * One llama-server slot: one active completion plus one queued request.
+     * Until a real completion is observed the wait estimate uses the 30 s
+     * baseline measured for one agent-shaped turn on the reference phone
+     * (docs/performance.md); after that it uses this node's observed durations.
+     */
+    private val queueGate = QueueGate(defaultEstimateMs = 30_000L, maxQueueWaitMs = 120_000L)
+    /** Response-derived metrics; values stay absent until llama-server reports them. */
+    private val metrics = MetricsRegistry()
+    private val firstTokenSeen = ThreadLocal<Boolean>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Gateway registration state, published in /health without the key or URL. */
@@ -236,6 +246,51 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
         )
     }
 
+    /**
+     * Capabilities shared by /health and the gateway registration payload.
+     * The speed band uses this device's live decode / stored tuning / stored
+     * benchmark first; with none, it is labelled estimated from the catalog's
+     * reference-device run, or unknown when even that is unmeasured.
+     */
+    private fun capabilities(): ModelCapabilities {
+        val model = servedModel()
+        val currentFile = File(settings.modelPath).name
+        val live = if (::server.isInitialized) {
+            server.lastDecodeTps?.takeIf { it > 0.0 }
+        } else {
+            null
+        }
+        val tuning = if (::socTuning.isInitialized) {
+            socTuning.profile()?.decodeTps?.takeIf { it > 0.0 }
+        } else {
+            null
+        }
+        val benchmark = settings.benchmarkHistory
+            .firstOrNull { it.optString("model") == currentFile }
+            ?.optDouble("decode_tps", 0.0)
+            ?.takeIf { it > 0.0 }
+        val measured = live ?: tuning ?: benchmark
+        val catalog = settings.catalogEntryForCurrentModel()
+            ?.decodeRuns
+            ?.takeIf { it.isNotEmpty() }
+            ?.average()
+        val tps = measured ?: catalog
+        val source = when {
+            measured != null -> "measured"
+            catalog != null -> "estimated"
+            else -> "unknown"
+        }
+        val rounded = tps?.let { Math.round(it * 100.0) / 100.0 }
+        return ModelCapabilities(
+            contextWindow = settings.contextSize,
+            supportsTools = true,
+            modelFamily = model.family,
+            speedBand = ModelCapabilities.bandFor(tps),
+            speedSource = source,
+            decodeTps = rounded,
+        )
+    }
+
     override fun healthJson(): String {
         val json = JSONObject(server.healthJson(thermal.batteryTempC))
         keepWarm.healthFields(json)
@@ -247,6 +302,12 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
             if (requests.lastCompletionAtMs > 0) requests.lastCompletionAtMs else JSONObject.NULL,
         )
         json.put("requests_completed", requests.completedCount)
+        val queueState = queueGate.state()
+        json.put("queue_depth", queueState.queueDepth)
+        json.put("queue_wait_estimate_s", queueState.estimatedWaitSeconds)
+        // Same capability fields the gateway registration carries, additive.
+        val caps = capabilities().toJson()
+        for (key in caps.keys()) json.put(key, caps.get(key))
         // Cached on the 30 s thermal tick; read directly once, before the
         // first tick, so a cold /health still reports the battery.
         val battery = batterySnapshot ?: BatteryHealth.snapshot(this).also { batterySnapshot = it }
@@ -637,6 +698,7 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
             servedModel = settings.alias,
             apiBase = gatewayApiBase(),
             nodeKey = settings.apiKey,
+            capabilities = capabilities(),
         )
     }
 
@@ -834,7 +896,7 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
                 if (rebind) {
                     previous?.stop()
                     if (api === previous) api = null
-                    val candidate = ApiServer(settings, this, bindAddress, port, apiKey)
+                    val candidate = ApiServer(settings, this, bindAddress, port, apiKey, queueGate)
                     if (!candidate.bind()) {
                         // Restore the listener with the still-current settings.
                         startApi()
@@ -900,10 +962,52 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
     }
 
     override fun recordResponseBody(body: String) {
+        val measuredFirstToken = firstTokenSeen.get() == true
+        firstTokenSeen.remove()
+        val sample = EngineResponseMetrics.parse(body)
+        metrics.observeResponse(sample, measuredFirstToken = measuredFirstToken)
         server.recordTimings(body)
     }
 
+    override fun recordFirstToken(seconds: Double) {
+        firstTokenSeen.set(true)
+        metrics.observeFirstToken(seconds)
+    }
+
+    override fun metricsText(): String {
+        val engine = metrics.snapshot()
+        val queueState = queueGate.state()
+        val battery = batterySnapshot ?: BatteryHealth.snapshot(this).also { batterySnapshot = it }
+        val tempC = (if (::thermal.isInitialized) thermal.batteryTempC else null)?.toDouble()
+            ?: battery.tempC.takeIf { it > 0f && battery.known }?.toDouble()
+        val liveDecode = if (::server.isInitialized) {
+            server.lastDecodeTps?.takeIf { it > 0.0 }
+        } else {
+            null
+        }
+        val snapshot = PrometheusSnapshot(
+            requestsCompleted = requests.completedCount.toLong(),
+            requestsInFlight = requests.inFlightCount,
+            queueDepth = queueState.queueDepth,
+            estimatedWaitSeconds = queueState.estimatedWaitSeconds,
+            tokensInTotal = engine.tokensInTotal,
+            tokensOutTotal = engine.tokensOutTotal,
+            ttftSeconds = engine.ttftSeconds,
+            ttftSamples = engine.ttftSamples,
+            decodeTps = engine.decodeTps ?: liveDecode,
+            promptTps = engine.promptTps,
+            slotCacheHitsTotal = engine.slotCacheHitsTotal,
+            slotCacheTokensTotal = engine.slotCacheTokensTotal,
+            batteryTemperatureC = tempC,
+            batteryStateOfChargePercent = if (battery.known) battery.levelPct.toDouble() else null,
+            thermalStatus = if (::thermal.isInitialized) thermal.thermalStatus else null,
+            thermalPaused = if (::server.isInitialized) server.thermalPaused else null,
+        )
+        return PrometheusText.render(snapshot)
+    }
+
     override fun requestStarted(path: String) {
+        firstTokenSeen.remove()
         requests.beginClient()
         // ADPF describes one unit of work: a generated token. Only completion
         // routes generate; /v1/models and friends must not open a session.
@@ -911,6 +1015,7 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
     }
 
     override fun requestFinished(path: String) {
+        firstTokenSeen.remove()
         requests.endClient()
         if (isCompletionPath(path)) hints.end(server.perTokenNanos())
     }
@@ -1527,7 +1632,7 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
         if (exposure != null) {
             Log.w(TAG, "refusing exposure: $exposure; API stays on 127.0.0.1")
         }
-        val instance = ApiServer(settings, this, bind, settings.port)
+        val instance = ApiServer(settings, this, bind, settings.port, queueGate = queueGate)
         instance.start()
         api = instance
         apiPort = settings.port
