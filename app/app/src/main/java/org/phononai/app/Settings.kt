@@ -257,14 +257,68 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_DEBUG_HOLD_MARK, value).apply()
 
     /**
-     * The last installed versionCode this app has launched with. 0 means a
-     * fresh install (no earlier version), so the update banner stays hidden.
+     * The last installed versionCode this app has launched with. A recorded 0
+     * still means a fresh install (no earlier version), so the update banner
+     * stays hidden; an absent preference is unknown and must be seeded from
+     * package install/update times instead (see
+     * [resolveUpdateBannerPreviousVersion]).
      */
     var lastRunVersionCode: Int
-        get() = prefs.getInt(KEY_LAST_RUN_VERSION_CODE, 0)
+        get() = prefs.getInt(KEY_LAST_RUN_VERSION_CODE, DEFAULT_LAST_RUN_VERSION_CODE)
         set(value) {
             prefs.edit().putInt(KEY_LAST_RUN_VERSION_CODE, value).commit()
         }
+
+    /** True once a launch has recorded a version, distinguishing a recorded 0. */
+    val hasRecordedLastRunVersionCode: Boolean
+        get() = prefs.contains(KEY_LAST_RUN_VERSION_CODE)
+
+    /**
+     * Resolve the #371 update-banner baseline once per launch.
+     *
+     * The preference is absent on installs that predate the banner feature, so
+     * its 0 default cannot be told apart from a recorded 0. When absent, use
+     * PackageManager's first-install and last-update times: equal means a true
+     * fresh install (seed the current version so no banner shows); an update
+     * means a pre-feature upgrade (seed the previous code below current so the
+     * banner can fire). A recorded 0 is a known fresh-install state. The
+     * baseline is seeded with commit() before returning, and this never
+     * advances past current — only dismissal does that.
+     */
+    fun resolveUpdateBannerPreviousVersion(currentVersionCode: Int): Int {
+        val hasRecorded = prefs.contains(KEY_LAST_RUN_VERSION_CODE)
+        val recorded = if (hasRecorded) {
+            prefs.getInt(KEY_LAST_RUN_VERSION_CODE, DEFAULT_LAST_RUN_VERSION_CODE)
+        } else {
+            DEFAULT_LAST_RUN_VERSION_CODE
+        }
+        val (firstInstallMs, lastUpdateMs) = if (hasRecorded) {
+            0L to 0L
+        } else {
+            packageInstallTimes()
+        }
+        val baseline = resolveLaunchVersionBaseline(
+            hasRecordedVersion = hasRecorded,
+            recordedVersionCode = recorded,
+            currentVersionCode = currentVersionCode,
+            firstInstallTimeMs = firstInstallMs,
+            lastUpdateTimeMs = lastUpdateMs,
+        )
+        baseline.seedVersionCode?.let { seed ->
+            prefs.edit().putInt(KEY_LAST_RUN_VERSION_CODE, seed).commit()
+        }
+        return baseline.previousVersionCode
+    }
+
+    private fun packageInstallTimes(): Pair<Long, Long> = try {
+        @Suppress("DEPRECATION")
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        info.firstInstallTime to info.lastUpdateTime
+    } catch (_: Throwable) {
+        // Unknown: treat as a fresh install rather than showing an upgrade card
+        // to a user who never upgraded.
+        0L to 0L
+    }
 
     /** The versionCode whose update change card the user dismissed forever. */
     var updateBannerDismissedVersionCode: Int
@@ -749,6 +803,59 @@ class Settings(context: Context) {
         const val DEFAULT_RATE_LIMIT_PER_MIN = 600
         const val MAX_RATE_LIMIT_PER_MIN = 60_000
         const val RATE_LIMIT_BURST = 100
+
+        const val DEFAULT_LAST_RUN_VERSION_CODE = 0
+
+        /** Result of resolving the first-run baseline for the update banner. */
+        data class LaunchVersionBaseline(
+            val previousVersionCode: Int,
+            val seedVersionCode: Int?,
+        )
+
+        /**
+         * Pure form of [resolveUpdateBannerPreviousVersion]. Kept free of
+         * Android APIs so the absent-preference upgrade path can be tested on
+         * the JVM from the settings default through to the show decision.
+         */
+        fun resolveLaunchVersionBaseline(
+            hasRecordedVersion: Boolean,
+            recordedVersionCode: Int,
+            currentVersionCode: Int,
+            firstInstallTimeMs: Long,
+            lastUpdateTimeMs: Long,
+        ): LaunchVersionBaseline {
+            if (hasRecordedVersion) {
+                // A recorded 0 is an explicit fresh-install marker, not an
+                // absent preference. Seed current so the next upgrade can show,
+                // but return 0 so this launch shows nothing.
+                return if (recordedVersionCode == DEFAULT_LAST_RUN_VERSION_CODE &&
+                    currentVersionCode > 0
+                ) {
+                    LaunchVersionBaseline(
+                        previousVersionCode = DEFAULT_LAST_RUN_VERSION_CODE,
+                        seedVersionCode = currentVersionCode,
+                    )
+                } else {
+                    LaunchVersionBaseline(
+                        previousVersionCode = recordedVersionCode,
+                        seedVersionCode = null,
+                    )
+                }
+            }
+            val wasUpdated = firstInstallTimeMs > 0L && lastUpdateTimeMs > firstInstallTimeMs
+            return if (wasUpdated) {
+                val previous = (currentVersionCode - 1).coerceAtLeast(0)
+                LaunchVersionBaseline(
+                    previousVersionCode = previous,
+                    seedVersionCode = previous.takeIf { it > 0 },
+                )
+            } else {
+                LaunchVersionBaseline(
+                    previousVersionCode = DEFAULT_LAST_RUN_VERSION_CODE,
+                    seedVersionCode = currentVersionCode.takeIf { it > 0 },
+                )
+            }
+        }
 
         fun isLoopbackBind(value: String): Boolean {
             val v = value.trim()

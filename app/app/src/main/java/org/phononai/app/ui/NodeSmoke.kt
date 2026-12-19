@@ -12,10 +12,10 @@ import java.time.Instant
  * measured through this phone's own /v1/chat/completions.
  *
  * The gate sends a roughly 2,500-token prompt and asks for 128 generated
- * tokens (tools/smoke-long-prompt.sh). This runner builds the same prompt
- * shape locally, refuses while another client request is in flight, and stores
- * the wall-clock time plus the prefill/decode split from the response's own
- * `timings` block.
+ * tokens (tools/smoke-long-prompt.sh). This runner builds a prompt with the
+ * same vocabulary, size, shape and stopping rule (not the same text), refuses
+ * while another client request is in flight, and stores the wall-clock time
+ * plus the prefill/decode split from the response's own `timings` block.
  */
 data class SmokeResult(
     val timestamp: String,
@@ -47,6 +47,43 @@ sealed class SmokeOutcome {
     data class Success(val result: SmokeResult) : SmokeOutcome()
     data class Refused(val message: String) : SmokeOutcome()
     data class Failed(val message: String) : SmokeOutcome()
+    data object Cancelled : SmokeOutcome()
+}
+
+/**
+ * Cancellation handle for an in-flight smoke. The request is blocking IO with a
+ * 900 s read timeout; cancelling disconnects the active connection so the run
+ * returns promptly instead of holding the UI in "running" until timeout.
+ */
+class SmokeRun {
+    @Volatile
+    var isCancelled: Boolean = false
+        private set
+
+    @Volatile
+    private var connection: HttpURLConnection? = null
+
+    fun cancel() {
+        isCancelled = true
+        try {
+            connection?.disconnect()
+        } catch (_: Throwable) {
+        }
+    }
+
+    internal fun attach(conn: HttpURLConnection) {
+        connection = conn
+        if (isCancelled) {
+            try {
+                conn.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    internal fun detach(conn: HttpURLConnection) {
+        if (connection === conn) connection = null
+    }
 }
 
 object AgentTurnSmoke {
@@ -56,8 +93,9 @@ object AgentTurnSmoke {
     const val IN_FLIGHT_MESSAGE =
         "A client request is in flight. Wait for it to finish before testing this node."
 
-    // Same vocabulary and seed as tools/smoke-long-prompt.sh, so the prompt is
-    // the same size and shape without shipping a 10 KB literal.
+    // Same vocabulary and seed as tools/smoke-long-prompt.sh. The sequence is a
+    // 64-bit LCG, not Python's Mersenne-Twister random.choice: same vocabulary,
+    // size, shape and stopping rule (not the same text).
     private val WORDS = listOf(
         "lattice", "meadow", "harbour", "lantern", "orchard", "cellar",
         "prairie", "copper", "willow", "granite", "cipher", "tundra",
@@ -67,8 +105,9 @@ object AgentTurnSmoke {
 
     /**
      * Deterministic ~2,500-token prompt: twelve-word runs until the character
-     * budget reaches four characters per target token, matching the release
-     * gate's generator.
+     * budget reaches four characters per target token. Same vocabulary, size,
+     * shape and stopping rule as the release gate's generator (not the same
+     * text).
      */
     fun buildPrompt(
         targetTokens: Int = TARGET_PROMPT_TOKENS,
@@ -196,15 +235,18 @@ object AgentTurnSmoke {
     /**
      * Run the test against the app's own API. Blocking: call from IO.
      */
-    fun run(settings: Settings): SmokeOutcome {
+    fun run(settings: Settings, run: SmokeRun? = null): SmokeOutcome {
+        if (run?.isCancelled == true) return SmokeOutcome.Cancelled
         val base = "http://${settings.apiHost()}:${settings.port}"
         val health = try {
-            requestJson("GET", "$base/health", settings, null, 5_000)
+            getJson("$base/health", 5_000, run)
         } catch (t: Throwable) {
+            if (run?.isCancelled == true) return SmokeOutcome.Cancelled
             return SmokeOutcome.Failed(
                 "Could not read /health: ${t.javaClass.simpleName}: ${t.message}",
             )
         }
+        if (run?.isCancelled == true) return SmokeOutcome.Cancelled
         refusalReason(health)?.let { return SmokeOutcome.Refused(it) }
 
         val prompt = buildPrompt()
@@ -212,12 +254,14 @@ object AgentTurnSmoke {
         val startedAtMs = System.currentTimeMillis()
         val startNs = System.nanoTime()
         val response = try {
-            postJson("$base/v1/chat/completions", settings, payload.toString())
+            postJson("$base/v1/chat/completions", settings, payload.toString(), run)
         } catch (t: Throwable) {
+            if (run?.isCancelled == true) return SmokeOutcome.Cancelled
             return SmokeOutcome.Failed(
                 "Test request failed: ${t.javaClass.simpleName}: ${t.message}",
             )
         }
+        if (run?.isCancelled == true) return SmokeOutcome.Cancelled
         val wallMs = (System.nanoTime() - startNs) / 1_000_000L
         if (response.first != 200) {
             val detail = response.second.trim().take(240)
@@ -237,36 +281,24 @@ object AgentTurnSmoke {
         return SmokeOutcome.Success(result)
     }
 
-    private fun requestJson(
-        method: String,
+    private fun getJson(
         url: String,
-        settings: Settings,
-        body: String?,
         readTimeoutMs: Int,
+        run: SmokeRun?,
     ): JSONObject {
         val conn = URL(url).openConnection() as HttpURLConnection
+        run?.attach(conn)
         try {
-            conn.requestMethod = method
+            conn.requestMethod = "GET"
             conn.connectTimeout = 5_000
             conn.readTimeout = readTimeoutMs
-            if (settings.apiKey.isNotBlank() && !url.endsWith("/health")) {
-                conn.setRequestProperty("Authorization", "Bearer ${settings.apiKey}")
-            }
-            val text = if (method == "GET") {
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            } else {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("Accept", "application/json")
-                conn.outputStream.use { it.write(body.orEmpty().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            }
+            // /health is unauthenticated; the key is never sent here.
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return JSONObject(text)
         } finally {
+            run?.detach(conn)
             try {
                 conn.disconnect()
             } catch (_: Throwable) {
@@ -278,8 +310,10 @@ object AgentTurnSmoke {
         url: String,
         settings: Settings,
         body: String,
+        run: SmokeRun?,
     ): Pair<Int, String> {
         val conn = URL(url).openConnection() as HttpURLConnection
+        run?.attach(conn)
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 5_000
@@ -293,9 +327,10 @@ object AgentTurnSmoke {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             return code to text
         } finally {
+            run?.detach(conn)
             try {
                 conn.disconnect()
             } catch (_: Throwable) {

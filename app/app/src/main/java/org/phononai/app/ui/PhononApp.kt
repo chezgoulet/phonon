@@ -156,7 +156,6 @@ private data class PrimaryAction(
 fun PhononApp() {
     val context = LocalContext.current
     val settings = remember { Settings(context) }
-    LaunchedEffect(Unit) { AppState.presenceShape = settings.presenceShape }
     var health by remember { mutableStateOf<Health?>(null) }
     var benchmark by remember { mutableStateOf<BenchmarkState?>(null) }
     var download by remember { mutableStateOf<DownloadProgress?>(null) }
@@ -165,26 +164,25 @@ fun PhononApp() {
     var tabName by rememberSaveable { mutableStateOf(Tab.Serve.name) }
     var bypassSetup by rememberSaveable { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
-    val appScope = rememberCoroutineScope()
-    var smoke by remember {
-        mutableStateOf(AgentTurnSmoke.parseStored(settings.nodeSmokeHistory.firstOrNull()?.toString()))
-    }
-    var smokeRunning by remember { mutableStateOf(false) }
-    var smokeDialog by rememberSaveable { mutableStateOf<String?>(null) }
     var updateBannerText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        AppState.presenceShape = settings.presenceShape
+        AppState.loadStoredSmoke(settings)
+    }
 
     // #371: one change card per versionCode after an upgrade, never on a fresh
     // install, and only when the build actually carried that version's changelog.
+    // Seeding the first-run baseline happens here; the recorded code is only
+    // advanced past current when the card is dismissed, so an interrupted
+    // launch shows it again.
     LaunchedEffect(Unit) {
         val current = BuildConfig.VERSION_CODE
-        val previous = settings.lastRunVersionCode
+        val previous = settings.resolveUpdateBannerPreviousVersion(current)
         val dismissed = settings.updateBannerDismissedVersionCode
         val changelog = UpdateBanner.readChangelog(context)
         if (UpdateBanner.shouldShow(previous, current, dismissed, changelog)) {
             updateBannerText = changelog
-        }
-        if (previous == 0 || current > previous) {
-            settings.lastRunVersionCode = current
         }
     }
 
@@ -269,30 +267,17 @@ fun PhononApp() {
                         tpsHistory = tpsHistory,
                         benchmark = benchmark,
                         onRunBenchmark = {
-                            if (AppState.service?.uiStartBenchmark() != true) {
+                            if (AppState.smokeRunning) {
+                                toast(context, "Wait for Test this node to finish")
+                            } else if (AppState.service?.uiStartBenchmark() != true) {
                                 toast(context, "Benchmark needs a serving model")
                             }
                         },
                         onCancelBenchmark = { AppState.service?.uiCancelBenchmark() },
-                        smoke = smoke,
-                        smokeRunning = smokeRunning,
-                        onRunSmoke = {
-                            if (!smokeRunning) {
-                                smokeRunning = true
-                                smokeDialog = null
-                                appScope.launch {
-                                    val outcome = withContext(Dispatchers.IO) {
-                                        AgentTurnSmoke.run(settings)
-                                    }
-                                    smokeRunning = false
-                                    when (outcome) {
-                                        is SmokeOutcome.Success -> smoke = outcome.result
-                                        is SmokeOutcome.Refused -> smokeDialog = outcome.message
-                                        is SmokeOutcome.Failed -> smokeDialog = outcome.message
-                                    }
-                                }
-                            }
-                        },
+                        smoke = AppState.smokeResult,
+                        smokeRunning = AppState.smokeRunning,
+                        onRunSmoke = { AppState.startSmoke(settings) },
+                        onCancelSmoke = { AppState.cancelSmoke() },
                     )
                     Tab.Models -> ModelsScreen(
                         context = context,
@@ -318,9 +303,9 @@ fun PhononApp() {
         LogDialog(onDismiss = { showLog = false })
     }
 
-    smokeDialog?.let { message ->
+    AppState.smokeDialog?.let { message ->
         AlertDialog(
-            onDismissRequest = { smokeDialog = null },
+            onDismissRequest = { AppState.smokeDialog = null },
             containerColor = PhononColors.Surface,
             title = { Text("Test this node", color = PhononColors.Text) },
             text = {
@@ -332,7 +317,7 @@ fun PhononApp() {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { smokeDialog = null }) {
+                TextButton(onClick = { AppState.smokeDialog = null }) {
                     Text("Close", color = PhononColors.Cyan)
                 }
             },
@@ -506,6 +491,7 @@ private fun ServeScreen(
     smoke: SmokeResult?,
     smokeRunning: Boolean,
     onRunSmoke: () -> Unit,
+    onCancelSmoke: () -> Unit,
 ) {
     val context = LocalContext.current
     val tierLine = remember { HardwareProfile.detect(context).summary }
@@ -684,14 +670,16 @@ private fun ServeScreen(
         Spacer(Modifier.height(14.dp))
         BenchmarkCard(
             state = benchmark,
-            onRun = onRunBenchmark,
+            onRun = { if (!smokeRunning) onRunBenchmark() },
             onCancel = onCancelBenchmark,
+            runBlocked = smokeRunning,
         )
         Spacer(Modifier.height(14.dp))
         NodeSmokeCard(
             result = smoke,
             running = smokeRunning,
             onRun = onRunSmoke,
+            onCancel = onCancelSmoke,
         )
         Spacer(Modifier.height(12.dp))
         RecentActivity(health = health, accent = accent)
@@ -1100,6 +1088,7 @@ private fun BenchmarkCard(
     state: BenchmarkState?,
     onRun: () -> Unit,
     onCancel: () -> Unit,
+    runBlocked: Boolean = false,
 ) {
     val last = state?.last
     val running = state?.running == true
@@ -1122,10 +1111,22 @@ private fun BenchmarkCard(
                 Text("RUNNING", color = PhononColors.Cyan, style = CoreType.microSmall)
                 Spacer(Modifier.width(8.dp))
             }
-            TextButton(onClick = if (running) onCancel else onRun) {
+            TextButton(
+                enabled = running || !runBlocked,
+                onClick = if (running) onCancel else onRun,
+            ) {
                 Text(
-                    if (running) "Cancel" else if (last == null) "Run benchmark" else "Run again",
-                    color = if (running) PhononColors.Warn else PhononColors.Cyan,
+                    when {
+                        running -> "Cancel"
+                        runBlocked -> "Test running"
+                        last == null -> "Run benchmark"
+                        else -> "Run again"
+                    },
+                    color = when {
+                        running -> PhononColors.Warn
+                        runBlocked -> PhononColors.TextDim
+                        else -> PhononColors.Cyan
+                    },
                     fontSize = 13.sp,
                 )
             }
@@ -1136,6 +1137,11 @@ private fun BenchmarkCard(
                 color = PhononColors.TextDim,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
+            )
+            runBlocked -> Text(
+                "Unavailable while Test this node is running.",
+                color = PhononColors.TextDim,
+                fontSize = 12.sp,
             )
             last != null -> {
                 Row(verticalAlignment = Alignment.Bottom) {
@@ -1195,6 +1201,7 @@ private fun NodeSmokeCard(
     result: SmokeResult?,
     running: Boolean,
     onRun: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     Column(
         Modifier
@@ -1215,10 +1222,10 @@ private fun NodeSmokeCard(
                 Text("RUNNING", color = PhononColors.Cyan, style = CoreType.microSmall)
                 Spacer(Modifier.width(8.dp))
             }
-            TextButton(enabled = !running, onClick = onRun) {
+            TextButton(onClick = if (running) onCancel else onRun) {
                 Text(
-                    if (running) "Running…" else if (result == null) "Run test" else "Run again",
-                    color = if (running) PhononColors.TextDim else PhononColors.Cyan,
+                    if (running) "Cancel" else if (result == null) "Run test" else "Run again",
+                    color = if (running) PhononColors.Warn else PhononColors.Cyan,
                     fontSize = 13.sp,
                 )
             }
@@ -1226,7 +1233,7 @@ private fun NodeSmokeCard(
         when {
             running -> Text(
                 "Running the release-gate turn: a ~2.5K-token prompt and 128 tokens " +
-                    "through this phone's own API. Serving continues.",
+                    "through this phone's own API. Serving continues; Cancel stops the request.",
                 color = PhononColors.TextDim,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
