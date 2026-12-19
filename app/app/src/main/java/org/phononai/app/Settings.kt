@@ -247,6 +247,87 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ANIMATE_GENERATING, value).apply()
 
     /**
+     * Debug-only A/B control (#360): force the generating mark to the held
+     * static frame even when animation is otherwise on. Never changes the
+     * shipped [animateAvatarWhileGenerating] default; the Settings card only
+     * exposes this in debug builds.
+     */
+    var debugHoldMarkWhileGenerating: Boolean
+        get() = prefs.getBoolean(KEY_DEBUG_HOLD_MARK, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEBUG_HOLD_MARK, value).apply()
+
+    /**
+     * The last installed versionCode this app has launched with. A recorded 0
+     * still means a fresh install (no earlier version), so the update banner
+     * stays hidden; an absent preference is unknown and must be seeded from
+     * package install/update times instead (see
+     * [resolveUpdateBannerPreviousVersion]).
+     */
+    var lastRunVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_RUN_VERSION_CODE, DEFAULT_LAST_RUN_VERSION_CODE)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_RUN_VERSION_CODE, value).commit()
+        }
+
+    /** True once a launch has recorded a version, distinguishing a recorded 0. */
+    val hasRecordedLastRunVersionCode: Boolean
+        get() = prefs.contains(KEY_LAST_RUN_VERSION_CODE)
+
+    /**
+     * Resolve the #371 update-banner baseline once per launch.
+     *
+     * The preference is absent on installs that predate the banner feature, so
+     * its 0 default cannot be told apart from a recorded 0. When absent, use
+     * PackageManager's first-install and last-update times: equal means a true
+     * fresh install (seed the current version so no banner shows); an update
+     * means a pre-feature upgrade (seed the previous code below current so the
+     * banner can fire). A recorded 0 is a known fresh-install state. The
+     * baseline is seeded with commit() before returning, and this never
+     * advances past current — only dismissal does that.
+     */
+    fun resolveUpdateBannerPreviousVersion(currentVersionCode: Int): Int {
+        val hasRecorded = prefs.contains(KEY_LAST_RUN_VERSION_CODE)
+        val recorded = if (hasRecorded) {
+            prefs.getInt(KEY_LAST_RUN_VERSION_CODE, DEFAULT_LAST_RUN_VERSION_CODE)
+        } else {
+            DEFAULT_LAST_RUN_VERSION_CODE
+        }
+        val (firstInstallMs, lastUpdateMs) = if (hasRecorded) {
+            0L to 0L
+        } else {
+            packageInstallTimes()
+        }
+        val baseline = resolveLaunchVersionBaseline(
+            hasRecordedVersion = hasRecorded,
+            recordedVersionCode = recorded,
+            currentVersionCode = currentVersionCode,
+            firstInstallTimeMs = firstInstallMs,
+            lastUpdateTimeMs = lastUpdateMs,
+        )
+        baseline.seedVersionCode?.let { seed ->
+            prefs.edit().putInt(KEY_LAST_RUN_VERSION_CODE, seed).commit()
+        }
+        return baseline.previousVersionCode
+    }
+
+    private fun packageInstallTimes(): Pair<Long, Long> = try {
+        @Suppress("DEPRECATION")
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        info.firstInstallTime to info.lastUpdateTime
+    } catch (_: Throwable) {
+        // Unknown: treat as a fresh install rather than showing an upgrade card
+        // to a user who never upgraded.
+        0L to 0L
+    }
+
+    /** The versionCode whose update change card the user dismissed forever. */
+    var updateBannerDismissedVersionCode: Int
+        get() = prefs.getInt(KEY_UPDATE_BANNER_DISMISSED_VERSION, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_UPDATE_BANNER_DISMISSED_VERSION, value).commit()
+        }
+
+    /**
      * Whether the operator wants the server running. Persisted so an explicit
      * Stop survives a service restart; autoStart alone cannot express "stopped".
      */
@@ -652,6 +733,25 @@ class Settings(context: Context) {
         prefs.edit().putString(KEY_BENCHMARK_HISTORY, array.toString()).apply()
     }
 
+    /** "Test this node" results, newest first, capped at [MAX_SMOKE_HISTORY]. */
+    val nodeSmokeHistory: List<JSONObject>
+        get() {
+            val raw = prefs.getString(KEY_NODE_SMOKE_HISTORY, null) ?: return emptyList()
+            return try {
+                val array = org.json.JSONArray(raw)
+                (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+    fun appendNodeSmoke(result: JSONObject) {
+        val trimmed = (listOf(result) + nodeSmokeHistory).take(MAX_SMOKE_HISTORY)
+        val array = org.json.JSONArray()
+        trimmed.forEach { array.put(it) }
+        prefs.edit().putString(KEY_NODE_SMOKE_HISTORY, array.toString()).apply()
+    }
+
     fun asJson(): String = org.json.JSONObject().apply {
         put("model_path", modelPath)
         put("context", contextSize)
@@ -697,11 +797,65 @@ class Settings(context: Context) {
         const val DEFAULT_KEEP_WARM_INTERVAL_S = 45
         const val MAX_CONTEXT = 65_536
         const val MAX_BENCHMARK_HISTORY = 10
+        const val MAX_SMOKE_HISTORY = 5
 
         /** Control and /v1 requests per minute per client; 0 disables. */
         const val DEFAULT_RATE_LIMIT_PER_MIN = 600
         const val MAX_RATE_LIMIT_PER_MIN = 60_000
         const val RATE_LIMIT_BURST = 100
+
+        const val DEFAULT_LAST_RUN_VERSION_CODE = 0
+
+        /** Result of resolving the first-run baseline for the update banner. */
+        data class LaunchVersionBaseline(
+            val previousVersionCode: Int,
+            val seedVersionCode: Int?,
+        )
+
+        /**
+         * Pure form of [resolveUpdateBannerPreviousVersion]. Kept free of
+         * Android APIs so the absent-preference upgrade path can be tested on
+         * the JVM from the settings default through to the show decision.
+         */
+        fun resolveLaunchVersionBaseline(
+            hasRecordedVersion: Boolean,
+            recordedVersionCode: Int,
+            currentVersionCode: Int,
+            firstInstallTimeMs: Long,
+            lastUpdateTimeMs: Long,
+        ): LaunchVersionBaseline {
+            if (hasRecordedVersion) {
+                // A recorded 0 is an explicit fresh-install marker, not an
+                // absent preference. Seed current so the next upgrade can show,
+                // but return 0 so this launch shows nothing.
+                return if (recordedVersionCode == DEFAULT_LAST_RUN_VERSION_CODE &&
+                    currentVersionCode > 0
+                ) {
+                    LaunchVersionBaseline(
+                        previousVersionCode = DEFAULT_LAST_RUN_VERSION_CODE,
+                        seedVersionCode = currentVersionCode,
+                    )
+                } else {
+                    LaunchVersionBaseline(
+                        previousVersionCode = recordedVersionCode,
+                        seedVersionCode = null,
+                    )
+                }
+            }
+            val wasUpdated = firstInstallTimeMs > 0L && lastUpdateTimeMs > firstInstallTimeMs
+            return if (wasUpdated) {
+                val previous = (currentVersionCode - 1).coerceAtLeast(0)
+                LaunchVersionBaseline(
+                    previousVersionCode = previous,
+                    seedVersionCode = previous.takeIf { it > 0 },
+                )
+            } else {
+                LaunchVersionBaseline(
+                    previousVersionCode = DEFAULT_LAST_RUN_VERSION_CODE,
+                    seedVersionCode = currentVersionCode.takeIf { it > 0 },
+                )
+            }
+        }
 
         fun isLoopbackBind(value: String): Boolean {
             val v = value.trim()
@@ -774,6 +928,7 @@ class Settings(context: Context) {
         private const val KEY_MODEL_CHOSEN = "model_chosen_by_user"
         private const val KEY_AUTO_CONFIG_DONE = "auto_config_done"
         private const val KEY_BENCHMARK_HISTORY = "benchmark_history"
+        private const val KEY_NODE_SMOKE_HISTORY = "node_smoke_history"
         private const val KEY_PERF_THREADS_SET = "perf_threads_set"
         private const val KEY_PERF_CPU_RANGE = "perf_cpu_range"
         private const val KEY_PERF_CPU_RANGE_SET = "perf_cpu_range_set"
@@ -790,6 +945,9 @@ class Settings(context: Context) {
         private const val KEY_GATEWAY_URL = "gateway_url"
         private const val KEY_GATEWAY_NODE_ID = "gateway_node_id"
         private const val KEY_ANIMATE_GENERATING = "animate_avatar_while_generating"
+        private const val KEY_DEBUG_HOLD_MARK = "debug_hold_mark_while_generating"
+        private const val KEY_LAST_RUN_VERSION_CODE = "last_run_version_code"
+        private const val KEY_UPDATE_BANNER_DISMISSED_VERSION = "update_banner_dismissed_version"
         private const val KEY_PRESENCE_SHAPE = "visual_shape_presence"
         private const val KEY_SERVING_REQUESTED = "serving_requested"
         private const val KEY_RATE_LIMIT_PER_MIN = "rate_limit_per_min"
