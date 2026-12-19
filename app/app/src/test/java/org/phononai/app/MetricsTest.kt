@@ -197,4 +197,49 @@ class MetricsTest {
         scanner.feed(rest, 0, rest.size)
         assertEquals(1, fired)
     }
+
+    @Test
+    fun `non-finite samples are omitted instead of rendered as zero`() {
+        val text = PrometheusText.render(
+            PrometheusSnapshot(
+                requestsCompleted = 1,
+                requestsInFlight = 0,
+                queueDepth = 0,
+                estimatedWaitSeconds = Double.NaN,
+                ttftSeconds = Double.POSITIVE_INFINITY,
+                decodeTps = Double.NEGATIVE_INFINITY,
+                promptTps = Double.NaN,
+                batteryTemperatureC = Double.NaN,
+                batteryStateOfChargePercent = Double.POSITIVE_INFINITY,
+            ),
+        )
+        for (name in listOf(
+            "phonon_queue_estimated_wait_seconds",
+            "phonon_ttft_seconds",
+            "phonon_decode_tokens_per_second",
+            "phonon_prompt_tokens_per_second",
+            "phonon_battery_temperature_celsius",
+            "phonon_battery_state_of_charge_percent",
+        )) {
+            assertFalse("$name must be omitted when non-finite", text.contains(name))
+        }
+        assertTrue(text.contains("phonon_requests_total 1"))
+    }
+
+    @Test
+    fun `non-finite engine samples are not recorded`() {
+        val registry = MetricsRegistry()
+        registry.observeFirstToken(Double.NaN)
+        registry.observeResponse(
+            EngineMetricsSample(
+                decodeTps = Double.POSITIVE_INFINITY,
+                promptTps = Double.NaN,
+                promptMs = Double.POSITIVE_INFINITY,
+            ),
+        )
+        val snapshot = registry.snapshot()
+        assertNull(snapshot.ttftSeconds)
+        assertNull(snapshot.decodeTps)
+        assertNull(snapshot.promptTps)
+    }
 }

@@ -182,6 +182,9 @@ The estimate uses this node's observed completion durations; until one has
 completed it uses the 30 s agent-turn baseline measured on the reference phone.
 `/health` carries `requests_in_flight`, `queue_depth` and
 `queue_wait_estimate_s` so the UI and a gateway can see the wait before asking.
+During a settings reload, control routes answer 503 with the same computed
+`Retry-After`/`retry_after_s` pair, based on observed reload durations or the
+120 s settle bound until one has completed.
 
 ### Capabilities
 
@@ -191,7 +194,7 @@ additive capability fields:
 | Field | Meaning |
 |---|---|
 | `context_window` | Context size llama-server was launched with |
-| `supports_tools` | The OpenAI/Ollama surface accepts `tools` requests |
+| `supports_tools` | True only when the served model's GGUF chat template advertises tool support; false when unsupported or not established |
 | `model_family` | `qwen`, `gemma`, `minicpm`, `granite`, `nemotron` or the filename fallback |
 | `speed_band` | `fast` (>= 8 tok/s), `medium` (>= 4), `slow` (< 4) or `unknown` |
 | `speed_source` | `measured` on this device (live decode, stored tuning or benchmark), `estimated` from the catalog's reference-device run, or `unknown` |
@@ -218,8 +221,15 @@ stays open:
   `phonon_thermal_paused`
 
 A quantity llama-server has not reported yet is omitted, never rendered as a
-hard-coded zero. A streaming response without `stream_options.include_usage`
-may have no token/timing fields; then the counters stay unchanged for it.
+hard-coded zero; non-finite samples are omitted too. A streaming response
+without `stream_options.include_usage` may have no token/timing fields; then
+the counters stay unchanged for it.
+
+Ollama `/api/chat` traffic shares the completion slot and its finished requests
+count in `phonon_requests_total`, but its translated NDJSON relay is not scanned
+like the `/v1` proxy. Token counters, TTFT, decode/prefill rates and slot-cache
+metrics therefore exclude `/api/chat` traffic rather than inventing values for
+it.
 
 `POST /model/download` separates two memory outcomes. A model that fits the
 hardware but not the memory free at that instant does not start: the response is

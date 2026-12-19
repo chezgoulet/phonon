@@ -75,6 +75,8 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
      */
     private var reloadsInFlight = 0
     private val reloadGuard = Any()
+    private var reloadStartedAtMs = 0L
+    private val reloadDurationsMs = ArrayDeque<Long>()
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var foregroundStarted = false
     @Volatile private var destroyed = false
@@ -256,19 +258,19 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
         val model = servedModel()
         val currentFile = File(settings.modelPath).name
         val live = if (::server.isInitialized) {
-            server.lastDecodeTps?.takeIf { it > 0.0 }
+            server.lastDecodeTps?.takeIf { it.isFinite() && it > 0.0 }
         } else {
             null
         }
         val tuning = if (::socTuning.isInitialized) {
-            socTuning.profile()?.decodeTps?.takeIf { it > 0.0 }
+            socTuning.profile()?.decodeTps?.takeIf { it.isFinite() && it > 0.0 }
         } else {
             null
         }
         val benchmark = settings.benchmarkHistory
             .firstOrNull { it.optString("model") == currentFile }
             ?.optDouble("decode_tps", 0.0)
-            ?.takeIf { it > 0.0 }
+            ?.takeIf { it.isFinite() && it > 0.0 }
         val measured = live ?: tuning ?: benchmark
         val catalog = settings.catalogEntryForCurrentModel()
             ?.decodeRuns
@@ -281,9 +283,12 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
             else -> "unknown"
         }
         val rounded = tps?.let { Math.round(it * 100.0) / 100.0 }
+        // The model's own GGUF template (--jinja) is the capability authority;
+        // a missing/unreadable template means tool support is not established.
+        val supportsTools = ModelTemplateCapability.supportsTools(File(settings.modelPath))
         return ModelCapabilities(
             contextWindow = settings.contextSize,
-            supportsTools = true,
+            supportsTools = supportsTools,
             modelFamily = model.family,
             speedBand = ModelCapabilities.bandFor(tps),
             speedSource = source,
@@ -423,11 +428,41 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
     override fun isRestarting(): Boolean = synchronized(reloadGuard) { reloadsInFlight > 0 }
 
     private fun beginReload() {
-        synchronized(reloadGuard) { reloadsInFlight++ }
+        synchronized(reloadGuard) {
+            if (reloadsInFlight == 0) reloadStartedAtMs = System.currentTimeMillis()
+            reloadsInFlight++
+        }
     }
 
     private fun endReload() {
-        synchronized(reloadGuard) { if (reloadsInFlight > 0) reloadsInFlight-- }
+        synchronized(reloadGuard) {
+            if (reloadsInFlight > 0) {
+                reloadsInFlight--
+                if (reloadsInFlight == 0) {
+                    val duration = (System.currentTimeMillis() - reloadStartedAtMs).coerceAtLeast(1L)
+                    reloadDurationsMs.addLast(duration)
+                    while (reloadDurationsMs.size > MAX_RELOAD_SAMPLES) reloadDurationsMs.removeFirst()
+                }
+            }
+        }
+    }
+
+    /**
+     * Remaining reload estimate: the average observed reload duration once one
+     * has completed, otherwise the configured settle bound. Never the old magic 1.
+     */
+    override fun restartRetryAfterSeconds(): Int {
+        val now = System.currentTimeMillis()
+        val remainingMs = synchronized(reloadGuard) {
+            if (reloadsInFlight == 0) {
+                0.0
+            } else {
+                val sampleMs = reloadDurationsMs.takeIf { it.isNotEmpty() }?.average()
+                    ?: RELOAD_SETTLE_TIMEOUT_MS.toDouble()
+                (sampleMs - (now - reloadStartedAtMs)).coerceAtLeast(0.0)
+            }
+        }
+        return kotlin.math.ceil(remainingMs / 1000.0).toInt().coerceAtLeast(1)
     }
 
     override fun logs(): String = server.ringLog.snapshot()
@@ -978,10 +1013,11 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
         val engine = metrics.snapshot()
         val queueState = queueGate.state()
         val battery = batterySnapshot ?: BatteryHealth.snapshot(this).also { batterySnapshot = it }
-        val tempC = (if (::thermal.isInitialized) thermal.batteryTempC else null)?.toDouble()
-            ?: battery.tempC.takeIf { it > 0f && battery.known }?.toDouble()
+        val tempC = ((if (::thermal.isInitialized) thermal.batteryTempC else null)?.toDouble()
+            ?: battery.tempC.takeIf { it > 0f && battery.known }?.toDouble())
+            ?.takeIf { it.isFinite() }
         val liveDecode = if (::server.isInitialized) {
-            server.lastDecodeTps?.takeIf { it > 0.0 }
+            server.lastDecodeTps?.takeIf { it.isFinite() && it > 0.0 }
         } else {
             null
         }
@@ -1763,6 +1799,9 @@ class PhononService : Service(), ServerManager.Listener, ApiHandler {
 
         /** Upper bound on how long control endpoints report 503 after a reload. */
         private const val RELOAD_SETTLE_TIMEOUT_MS = 120_000L
+
+        /** Recent completed reload durations feeding the Retry-After estimate. */
+        private const val MAX_RELOAD_SAMPLES = 16
 
         /** Bounds for the per-SoC tuning sweep's restart-and-measure steps. */
         private const val TUNING_READY_TIMEOUT_MS = 120_000L

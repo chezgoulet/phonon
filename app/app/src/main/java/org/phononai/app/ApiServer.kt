@@ -1,6 +1,5 @@
 package org.phononai.app
 
-import android.util.Log
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -11,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -26,6 +26,34 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
+
+/**
+ * android.util.Log is a stub that throws under JVM unit tests (and is a no-op
+ * in the desktop harness). Keep logging safe there without changing what the
+ * device logs.
+ */
+private object Log {
+    fun i(tag: String, message: String) {
+        try {
+            android.util.Log.i(tag, message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun w(tag: String, message: String) {
+        try {
+            android.util.Log.w(tag, message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun e(tag: String, message: String) {
+        try {
+            android.util.Log.e(tag, message)
+        } catch (_: Throwable) {
+        }
+    }
+}
 
 interface ApiHandler {
     fun healthJson(): String
@@ -49,10 +77,13 @@ interface ApiHandler {
     fun requestFinished(path: String)
 
     /** One observed time to first token, in seconds, measured by the proxy. */
-    fun recordFirstToken(seconds: Double)
+    fun recordFirstToken(seconds: Double) {}
 
     /** Prometheus text exposition for `GET /metrics`. */
-    fun metricsText(): String
+    fun metricsText(): String = ""
+
+    /** Seconds a client should wait before retrying during a server reload. */
+    fun restartRetryAfterSeconds(): Int = 1
 
     /**
      * The one model this node serves, described for the Ollama-compatible
@@ -214,6 +245,159 @@ data class EngineMetricsSample(
 )
 
 /**
+ * Minimal recursive-descent JSON reader for the response fields we inspect.
+ * Kept local so the desktop proxy harness (whose org.json stub is tiny) can
+ * compile and run the same parsing code as the app.
+ */
+private object MiniJson {
+    @Suppress("UNCHECKED_CAST")
+    fun parseObject(text: String): Map<String, Any?>? = try {
+        Parser(text).parseDocument() as? Map<String, Any?>
+    } catch (_: Throwable) {
+        null
+    }
+
+    private class Parser(private val s: String) {
+        private var i = 0
+
+        fun parseDocument(): Any? {
+            val value = parseValue()
+            skipWs()
+            return value
+        }
+
+        private fun skipWs() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
+
+        private fun parseValue(): Any? {
+            skipWs()
+            if (i >= s.length) throw IllegalArgumentException("unexpected end of JSON")
+            return when (val c = s[i]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't' -> {
+                    expect("true")
+                    true
+                }
+                'f' -> {
+                    expect("false")
+                    false
+                }
+                'n' -> {
+                    expect("null")
+                    null
+                }
+                else -> parseNumber()
+            }
+        }
+
+        private fun expect(word: String) {
+            if (!s.startsWith(word, i)) throw IllegalArgumentException("bad JSON token")
+            i += word.length
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            val out = LinkedHashMap<String, Any?>()
+            i++ // {
+            skipWs()
+            if (i < s.length && s[i] == '}') {
+                i++
+                return out
+            }
+            while (true) {
+                skipWs()
+                if (i >= s.length || s[i] != '"') throw IllegalArgumentException("bad JSON key")
+                val key = parseString()
+                skipWs()
+                if (i >= s.length || s[i] != ':') throw IllegalArgumentException("missing colon")
+                i++
+                out[key] = parseValue()
+                skipWs()
+                if (i >= s.length) throw IllegalArgumentException("unterminated JSON object")
+                when (s[i]) {
+                    ',' -> i++
+                    '}' -> {
+                        i++
+                        return out
+                    }
+                    else -> throw IllegalArgumentException("bad JSON separator")
+                }
+            }
+        }
+
+        private fun parseArray(): List<Any?> {
+            val out = ArrayList<Any?>()
+            i++ // [
+            skipWs()
+            if (i < s.length && s[i] == ']') {
+                i++
+                return out
+            }
+            while (true) {
+                out.add(parseValue())
+                skipWs()
+                if (i >= s.length) throw IllegalArgumentException("unterminated JSON array")
+                when (s[i]) {
+                    ',' -> i++
+                    ']' -> {
+                        i++
+                        return out
+                    }
+                    else -> throw IllegalArgumentException("bad JSON separator")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            val out = StringBuilder()
+            i++ // opening quote
+            while (i < s.length) {
+                val c = s[i++]
+                when (c) {
+                    '"' -> return out.toString()
+                    '\\' -> {
+                        if (i >= s.length) throw IllegalArgumentException("bad JSON escape")
+                        when (val e = s[i++]) {
+                            '"' -> out.append('"')
+                            '\\' -> out.append('\\')
+                            '/' -> out.append('/')
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000C')
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'u' -> {
+                                if (i + 4 > s.length) throw IllegalArgumentException("bad unicode escape")
+                                val hex = s.substring(i, i + 4)
+                                i += 4
+                                out.append(hex.toInt(16).toChar())
+                            }
+                            else -> throw IllegalArgumentException("bad JSON escape")
+                        }
+                    }
+                    else -> out.append(c)
+                }
+            }
+            throw IllegalArgumentException("unterminated JSON string")
+        }
+
+        private fun parseNumber(): Double {
+            val start = i
+            if (i < s.length && (s[i] == '-' || s[i] == '+')) i++
+            while (i < s.length) {
+                val c = s[i]
+                if (c.isDigit() || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') i++ else break
+            }
+            if (i == start) throw IllegalArgumentException("bad JSON number")
+            return s.substring(start, i).toDoubleOrNull()
+                ?: throw IllegalArgumentException("bad JSON number")
+        }
+    }
+}
+
+/**
  * Reads only fields llama-server actually reported: `usage` / `timings` in a
  * JSON response, or the same objects on the `data:` lines of an SSE stream.
  * Missing fields stay null; nothing is synthesized.
@@ -233,20 +417,17 @@ object EngineResponseMetrics {
         return sample
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun parseObject(text: String, base: EngineMetricsSample): EngineMetricsSample {
-        val obj = try {
-            JSONObject(text)
-        } catch (_: Throwable) {
-            return base
-        }
+        val obj = MiniJson.parseObject(text) ?: return base
         var out = base
-        obj.optJSONObject("usage")?.let { usage ->
+        (obj["usage"] as? Map<String, Any?>)?.let { usage ->
             out = out.copy(
                 promptTokens = usage.intOrNull("prompt_tokens") ?: out.promptTokens,
                 completionTokens = usage.intOrNull("completion_tokens") ?: out.completionTokens,
             )
         }
-        obj.optJSONObject("timings")?.let { timings ->
+        (obj["timings"] as? Map<String, Any?>)?.let { timings ->
             out = out.copy(
                 promptTokens = out.promptTokens ?: timings.intOrNull("prompt_n"),
                 completionTokens = out.completionTokens ?: timings.intOrNull("predicted_n"),
@@ -259,11 +440,17 @@ object EngineResponseMetrics {
         return out
     }
 
-    private fun JSONObject.intOrNull(key: String): Int? =
-        if (!has(key) || isNull(key)) null else optInt(key)
+    private fun Map<String, Any?>.intOrNull(key: String): Int? = when (val value = this[key]) {
+        is Number -> value.toInt()
+        is String -> value.toIntOrNull()
+        else -> null
+    }
 
-    private fun JSONObject.doubleOrNull(key: String): Double? =
-        if (!has(key) || isNull(key)) null else optDouble(key).takeIf { !it.isNaN() }
+    private fun Map<String, Any?>.doubleOrNull(key: String): Double? = when (val value = this[key]) {
+        is Number -> value.toDouble()
+        is String -> value.toDoubleOrNull()
+        else -> null
+    }?.takeIf { it.isFinite() }
 }
 
 /** Accumulates response-derived metrics; fields stay null until observed. */
@@ -298,8 +485,8 @@ class MetricsRegistry {
                 sample.completionTokens?.let { tokensOut += it.coerceAtLeast(0).toLong() }
                 tokenSamples++
             }
-            sample.decodeTps?.takeIf { it > 0.0 }?.let { lastDecodeTps = it }
-            sample.promptTps?.takeIf { it > 0.0 }?.let { lastPromptTps = it }
+            sample.decodeTps?.takeIf { it.isFinite() && it > 0.0 }?.let { lastDecodeTps = it }
+            sample.promptTps?.takeIf { it.isFinite() && it > 0.0 }?.let { lastPromptTps = it }
             sample.cacheN?.let { raw ->
                 val n = raw.coerceAtLeast(0)
                 cacheSamples++
@@ -307,7 +494,7 @@ class MetricsRegistry {
                 if (n > 0) cacheHits++
             }
             if (!measuredFirstToken) {
-                sample.promptMs?.takeIf { it > 0.0 }?.let { recordTtftLocked(it / 1000.0) }
+                sample.promptMs?.takeIf { it.isFinite() && it > 0.0 }?.let { recordTtftLocked(it / 1000.0) }
             }
         }
     }
@@ -377,7 +564,7 @@ object PrometheusText {
             "gauge",
             snapshot.queueDepth.toString(),
         )
-        snapshot.estimatedWaitSeconds?.let {
+        snapshot.estimatedWaitSeconds?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_queue_estimated_wait_seconds",
                 "Estimated wait before a new completion can start, from observed request durations.",
@@ -401,7 +588,7 @@ object PrometheusText {
                 it.toString(),
             )
         }
-        snapshot.ttftSeconds?.let {
+        snapshot.ttftSeconds?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_ttft_seconds",
                 "Most recent time to first token measured by the proxy or reported as prompt_ms.",
@@ -417,7 +604,7 @@ object PrometheusText {
                 it.toString(),
             )
         }
-        snapshot.decodeTps?.let {
+        snapshot.decodeTps?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_decode_tokens_per_second",
                 "Most recent decode rate reported by llama-server timings.",
@@ -425,7 +612,7 @@ object PrometheusText {
                 decimal(it),
             )
         }
-        snapshot.promptTps?.let {
+        snapshot.promptTps?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_prompt_tokens_per_second",
                 "Most recent prefill rate reported by llama-server timings.",
@@ -449,7 +636,7 @@ object PrometheusText {
                 it.toString(),
             )
         }
-        snapshot.batteryTemperatureC?.let {
+        snapshot.batteryTemperatureC?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_battery_temperature_celsius",
                 "Battery temperature sampled on the thermal monitor tick.",
@@ -457,7 +644,7 @@ object PrometheusText {
                 decimal(it),
             )
         }
-        snapshot.batteryStateOfChargePercent?.let {
+        snapshot.batteryStateOfChargePercent?.takeIf { it.isFinite() }?.let {
             family(
                 "phonon_battery_state_of_charge_percent",
                 "Battery state of charge from the platform battery broadcast.",
@@ -495,9 +682,12 @@ object PrometheusText {
     }
 
     private fun decimal(value: Double): String {
-        if (!value.isFinite()) return "0"
-        val rounded = Math.round(value * 1_000_000.0) / 1_000_000.0
-        return BigDecimal.valueOf(rounded).stripTrailingZeros().toPlainString()
+        // Callers omit non-finite samples; never turn one into a fake zero.
+        check(value.isFinite()) { "non-finite Prometheus sample" }
+        return BigDecimal.valueOf(value)
+            .setScale(6, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
     }
 }
 
@@ -529,36 +719,33 @@ class SseFirstTokenScanner(private val onFirstToken: () -> Unit) {
         if (!text.startsWith("data:")) return
         val payload = text.substring(5).trim()
         if (payload.isEmpty() || payload == "[DONE]" || !payload.startsWith("{")) return
-        val obj = try {
-            JSONObject(payload)
-        } catch (_: Throwable) {
-            return
-        }
+        val obj = MiniJson.parseObject(payload) ?: return
         if (!carriesToken(obj)) return
         fired = true
         onFirstToken()
     }
 
-    private fun carriesToken(chunk: JSONObject): Boolean {
-        val choices = chunk.optJSONArray("choices") ?: return false
-        for (i in 0 until choices.length()) {
-            val choice = choices.optJSONObject(i) ?: continue
-            val delta = choice.optJSONObject("delta")
+    @Suppress("UNCHECKED_CAST")
+    private fun carriesToken(chunk: Map<String, Any?>): Boolean {
+        val choices = chunk["choices"] as? List<*> ?: return false
+        for (item in choices) {
+            val choice = item as? Map<String, Any?> ?: continue
+            val delta = choice["delta"] as? Map<String, Any?>
             if (delta != null && (
-                    hasText(delta.opt("content")) ||
-                        hasText(delta.opt("reasoning_content")) ||
-                        (delta.optJSONArray("tool_calls")?.length() ?: 0) > 0
+                    hasText(delta["content"]) ||
+                        hasText(delta["reasoning_content"]) ||
+                        ((delta["tool_calls"] as? List<*>)?.isNotEmpty() == true)
                     )
             ) {
                 return true
             }
-            if (hasText(choice.opt("text"))) return true
+            if (hasText(choice["text"])) return true
         }
         return false
     }
 
     private fun hasText(value: Any?): Boolean = when (value) {
-        null, JSONObject.NULL -> false
+        null -> false
         is String -> value.isNotEmpty()
         else -> true
     }
@@ -578,8 +765,27 @@ class SseFirstTokenScanner(private val onFirstToken: () -> Unit) {
  * works), and it fails with 503/502 instead of hanging when the backend is
  * not there.
  */
+/** The settings surface ApiServer needs; allows HTTP tests without Android. */
+interface ApiServerSettings {
+    val apiKey: String
+    val backendPort: Int
+    val rateLimitPerMin: Int
+    val modelPath: String
+    val configLock: Any
+    fun backendHost(): String
+}
+
+private class SettingsApiConfig(private val settings: Settings) : ApiServerSettings {
+    override val apiKey: String get() = settings.apiKey
+    override val backendPort: Int get() = settings.backendPort
+    override val rateLimitPerMin: Int get() = settings.rateLimitPerMin
+    override val modelPath: String get() = settings.modelPath
+    override val configLock: Any get() = settings.configLock
+    override fun backendHost(): String = settings.backendHost()
+}
+
 class ApiServer(
-    private val settings: Settings,
+    private val settings: ApiServerSettings,
     private val api: ApiHandler,
     private val bindAddress: String,
     private val port: Int,
@@ -587,7 +793,18 @@ class ApiServer(
     private val bindKey: String? = null,
     /** Shared admission state so /health and /metrics can report queue depth. */
     private val queueGate: QueueGate = QueueGate(),
+    /** Injectable clock for deterministic TTFT timing tests. */
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    constructor(
+        settings: Settings,
+        api: ApiHandler,
+        bindAddress: String,
+        port: Int,
+        bindKey: String? = null,
+        queueGate: QueueGate = QueueGate(),
+        nowMs: () -> Long = { System.currentTimeMillis() },
+    ) : this(SettingsApiConfig(settings), api, bindAddress, port, bindKey, queueGate, nowMs)
     @Volatile private var running = false
     @Volatile private var stopped = false
     @Volatile private var serverSocket: ServerSocket? = null
@@ -947,10 +1164,14 @@ class ApiServer(
         // replaced. Control requests must not race it: answer with a body and
         // a retry hint instead of disappearing with the old socket.
         if (isControlPath(req.path) && api.isRestarting()) {
+            val retry = api.restartRetryAfterSeconds().coerceAtLeast(1)
             respond(
                 out, 503, "application/json; charset=utf-8",
-                """{"error":"server restarting","retry_after_s":1}""".toByteArray(),
-                mapOf("Retry-After" to "1"),
+                JSONObject().apply {
+                    put("error", "server restarting")
+                    put("retry_after_s", retry)
+                }.toString().toByteArray(),
+                mapOf("Retry-After" to retry.toString()),
             )
             return
         }
@@ -1071,8 +1292,11 @@ class ApiServer(
                     }.toString()
                     respond(out, 503, "application/json; charset=utf-8", body.toByteArray())
                 } else {
-                    val startedAtMs = System.currentTimeMillis()
                     val deliver = {
+                        // Captured inside the slot block, so streaming TTFT starts
+                        // at admission rather than including queue wait, matching
+                        // llama-server's admission-relative timings.prompt_ms.
+                        val startedAtMs = nowMs()
                         api.requestStarted(req.path)
                         try {
                             proxy(req, out, client, startedAtMs)
@@ -1313,7 +1537,7 @@ class ApiServer(
             }
             val firstTokenScanner = if (contentType.startsWith("text/event-stream")) {
                 SseFirstTokenScanner {
-                    val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+                    val elapsedMs = (nowMs() - startedAtMs).coerceAtLeast(0L)
                     api.recordFirstToken(elapsedMs / 1000.0)
                 }
             } else {
