@@ -27,7 +27,7 @@ app/                                   Gradle project root (settings.gradle.kts)
 | namespace      | `org.phononai.app`                               |
 | compileSdk     | 37.1                                             |
 | targetSdk      | 35                                               |
-| minSdk         | 31 (Android 12)                                  |
+| minSdk         | 29 (Android 10)                                  |
 | ABI            | `arm64-v8a` only                                 |
 | Java/Kotlin    | 17                                               |
 | AGP / Kotlin   | 9.5.3 / 2.5.0                                   |
@@ -60,22 +60,27 @@ artifacts are built from it before Gradle runs.
     git submodule update --init --recursive
 
 Pinned engine revision: **`e9be3d8f6701ee7ef1989ebaa337639817f68d2d`**
-(`e9be3d8`). Do not float a branch;
-the measured numbers in `docs/performance.md` belong to this revision.
+(`e9be3d8`), built with llama.cpp `-fit off`. Do not float a branch; each
+measurement in `docs/performance.md`, `docs/models.md` and `docs/benchmark.md`
+carries its own dated app/engine vintage, and historical figures are labelled as
+such rather than attributed to this revision.
 
 ### Building the native artifacts
 
     export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370
     ./app/build-native.sh
 
-That script configures llama.cpp for `arm64-v8a`, `android-31`, shared libraries,
-`GGML_CPU_REPACK=ON` and `LLAMA_BUILD_SERVER=ON`, builds `llama-server`, then
-installs the executable as `libllama-server.so` plus the `libggml*`/`libllama*`
-shared objects into `app/app/src/main/jniLibs/arm64-v8a/`. The rename is
-required because Android only extracts files named `lib*.so`.
+That script configures llama.cpp for `arm64-v8a`, `android-29`, shared libraries,
+`GGML_CPU_ALL_VARIANTS=ON`, `GGML_BACKEND_DL=ON`, `GGML_CPU_REPACK=ON`,
+KleidiAI, `LLAMA_BUILD_SERVER=ON` and no browser UI (`LLAMA_BUILD_UI=OFF`),
+builds `llama-server`, then installs the executable as `libllama-server.so`
+plus the `libggml*`/`libllama*` shared objects into
+`app/app/src/main/jniLibs/arm64-v8a/`. The rename is required because Android
+only extracts files named `lib*.so`.
 
-`GGML_CPU_REPACK=ON` is not optional: without it Q4_K weights are not repacked
-for ARM and decode is 50–60% slower on identical weights.
+`GGML_CPU_REPACK=ON` stays enabled so Q4_K weights are repacked when the
+selected ISA backend has dot-product kernels. See `docs/performance.md` for the
+dated measurements and the 0.1.7 correction to the earlier repack attribution.
 
 `.native-build/` and `app/app/src/main/jniLibs/` are both ignored; nothing
 prebuilt is committed.
@@ -107,9 +112,12 @@ with `-p app`, which is what CI does.
 The release workflow (`.github/workflows/release.yml`) signs with the project
 key. For F-Droid main-repo listing the default is that F-Droid signs with *their*
 key; to keep the project key across GitHub Releases, Obtainium and F-Droid, the
-project must reach reproducible builds and enable F-Droid's upstream-binary flow
-(`Binaries:` / `Builds.binary` plus `AllowedAPKSigningKeys`). Until then, expect
-F-Droid- and GitHub-signed APKs to have different signatures.
+metadata uses F-Droid's upstream-binary flow (`Binaries:` /
+`AllowedAPKSigningKeys:`). The reproducible workflow is green on `testing` at
+`8f89400` and the v0.3.0 release workflow succeeded, but the first F-Droid
+buildserver run for this recipe is still unproven. If the buildserver cannot
+reproduce the APK, deleting those two metadata lines falls back to F-Droid's own
+key, and F-Droid- and GitHub-signed APKs then carry different signatures.
 
 ## Environment summary (for reproduction)
 
@@ -118,7 +126,7 @@ F-Droid- and GitHub-signed APKs to have different signatures.
 | JDK          | 17                                                 |
 | Android SDK  | platform 37.1, build-tools for AGP 9.5.3           |
 | Android NDK  | `30.0.16248370` (stable r30), pinned and measured  |
-| Gradle       | wrapper in `app/`, distribution pinned             |
+| Gradle       | 9.9.4 (wrapper in `app/`, distribution pinned)     |
 | CMake / Ninja| 3.22.1 / Ninja (provided by AGP + SDK)             |
 | ABI          | arm64-v8a                                          |
 | llama.cpp    | `e9be3d8f6701ee7ef1989ebaa337639817f68d2d`         |

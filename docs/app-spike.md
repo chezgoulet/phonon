@@ -1,5 +1,9 @@
 # App spike: can an app execute a bundled ELF?
 
+Historical record (2026-10-17). The build facts below, including `minSdk 31` and
+Gradle 8.12.1, describe this spike build; current app facts are in
+[`BUILDING.md`](../BUILDING.md) (minSdk 29, version 0.3.0/23).
+
 Date: 2026-10-17
 Branch: `feat/app-exec-spike`
 Devices: `emulator-5554`, Android 15 (API 35), `sdk_gphone64_x86_64`, SELinux

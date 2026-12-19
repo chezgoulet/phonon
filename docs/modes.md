@@ -28,14 +28,15 @@ convention. **A mode that cannot state its cost does not ship.**
 
 Generation streams the resident weights once per token, so
 `gen_tok_s × resident_bytes` is roughly constant per device. Call it effective
-bandwidth. Measured on the reference phone:
+bandwidth. Measured on the reference phone (historical 2026-10-17 catalog runs
+and app 0.1.14's 2026-10-19 shipped profile; not v0.3.0 measurements):
 
 | Device and profile | Model | Decode | Effective bandwidth |
 |---|---|---:|---:|
-| Pixel 7, 2 threads pinned to cores 6-7, `GGML_CPU_REPACK=ON` | Qwen3.5-2B Q4_K_M 1.28 GB | 9.20 tok/s | **11.8 GB/s** |
+| Pixel 7, 2 threads pinned to cores 6-7, `GGML_CPU_REPACK=ON` (2026-10-17, llama.cpp `797de63`) | Qwen3.5-2B Q4_K_M 1.28 GB | 9.20 tok/s | **11.8 GB/s** |
 | Pixel 7, same profile | Qwen3.5-4B Q4_K_M 2.74 GB | 4.13 tok/s | 11.3 GB/s |
 | Pixel 7, same profile | MiniCPM5-2B, Granite 4.2 3B, Nemotron 3 Nano 4B | 6.82 / 4.41 / 3.57 | 10.6 / 9.9 / 10.1 GB/s |
-| Pixel 7, shipped profile: 2 threads unpinned, `-np 1 -fa on`, mmap | Qwen3.5-2B Q4_K_M, 32K | 14.01 tok/s burst | **17.9 GB/s** |
+| Pixel 7, 0.1.14 shipped profile (2026-10-19): 2 threads unpinned, `-np 1 -fa on`, mmap | Qwen3.5-2B Q4_K_M, 32K | 14.01 tok/s burst | **17.9 GB/s** |
 | Pixel 7, same profile | as above, sustained median | 10.54 tok/s | 13.5 GB/s |
 | Xiaomi Mi 8 (Snapdragon 845), measured by PhoneBorg | Qwen2.5-0.5B / 1.5B | 14.8 / 6.8 tok/s | 7.3 / 7.6 GB/s |
 

@@ -63,10 +63,19 @@ agent-turn smoke against the phone's own server:
 - Storage: the newest five results are stored with a UTC ISO timestamp in
   SharedPreferences (`node_smoke_history`); the Serve card shows the last one.
 
-Measured on the Pixel 7 on 2026-12-19 (debug build, visible/top-app, Qwen3.5-2B
-Q4_K_M, 32K context): **31.8 s wall, 1983 prompt tokens, 128 generated, prefill
-91.8 tok/s, decode 12.6 tok/s**. A separate request held in flight made the
-button refuse with the in-flight message and stored nothing.
+A 2026-12-19 pre-release debug pass on the Pixel 7 (visible/top-app, Qwen3.5-2B
+Q4_K_M, 32K context) recorded **31.8 s wall, 1983 prompt tokens, 128 generated,
+prefill 91.8 tok/s, decode 12.6 tok/s**; a separate request held in flight made
+the button refuse with the in-flight message and stored nothing.
+
+### 0.3.0 smoke (2026-12-19)
+
+On the released v0.3.0 build, the Pixel 7 smoke pass recorded **31.2 s wall,
+93.8 prefill tok/s, 12.7 decode tok/s, 1983 prompt tokens / 128 generated**,
+persisted across relaunch; `/health` reported `ready`, and a non-streaming chat
+took 1.204 s for 25 prompt / 9 completion tokens (40.89 prefill / 14.82 decode
+tok/s), Qwen3.5-2B Q4_K_M at 32K context. This is a single smoke pass, **not a
+benchmark**, and distinct from the historical 2026-10-17 benchmark below.
 
 ## What the numbers mean
 
@@ -85,9 +94,10 @@ button refuse with the in-flight message and stored nothing.
   in `/foreground` (cores 0–5 on a Pixel 7) while a visible activity lands in
   `/top-app` (cores 0–7). Keep the screen on, as the app does while serving.
 
-## Measured on the Pixel 7 — 2026-10-17
+## Measured on the Pixel 7 — 2026-10-17 (historical)
 
-Stock Pixel 7 (`panther`, 7.83 GB detected, 8 GB tier S), Android 17, app 0.3.0,
+Stock Pixel 7 (`panther`, 7.83 GB detected, 8 GB tier S), Android 17, app
+**0.3.0 pre-reset internal version** (historical, not today's released v0.3.0),
 Qwen3.5-2B Q4_K_M, 32K context, 4 threads, mmap, screen on, phone at 28 °C.
 
 Two runs back to back against the same model load:

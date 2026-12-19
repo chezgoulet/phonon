@@ -38,10 +38,12 @@ a pinned llama.cpp build as a foreground service and exposes an
 OpenAI-compatible API on the LAN.
 
 The engine is compiled from the pinned submodule during the build; nothing
-prebuilt is committed. The build is offline-capable and reproducible: two clean
-checkouts at different paths produce the same APK, and the APK published on
-GitHub matches a rebuild of the tag in all 120 non-signature entries, so the
-`Binaries:`/`AllowedAPKSigningKeys:` flow is intended.
+prebuilt is committed. The build is offline-capable and reproducible: the
+two-path reproducible workflow is green on testing at 8f89400 and the v0.3.0
+release workflow succeeded (historically, the shipped v0.1.18 APK matched a
+rebuild of its tag in all 120 non-signature entries), so the
+`Binaries:`/`AllowedAPKSigningKeys:` flow is intended. The first F-Droid
+buildserver run is still the real test of this recipe.
 
 - Licence: Apache-2.0 (app), MIT (llama.cpp)
 - One permission that reaches the network: `INTERNET`, used for the LAN server
@@ -51,7 +53,7 @@ GitHub matches a rebuild of the tag in all 120 non-signature entries, so the
 - NDK: 30.0.16248370 (stable r30) — please tell me if the buildserver cannot
   fetch it
 
-Release: https://github.com/chezgoulet/phonon/releases/tag/v0.1.18
+Release: https://github.com/chezgoulet/phonon/releases/tag/v0.3.0
 Reproducibility: https://github.com/chezgoulet/phonon/blob/main/docs/REPRODUCIBLE.md
 ```
 

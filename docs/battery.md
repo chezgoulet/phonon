@@ -36,7 +36,7 @@ for a SoC benefit that has to be measured, not assumed.
 
 ## What the app does today
 
-Implemented in the app (v0.1.0):
+Implemented in the app (present since v0.1.0):
 
 - **Charge-state policy.** The battery is sampled on the thermal monitor's
   30-second tick. When the phone is unplugged and the level falls below

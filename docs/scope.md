@@ -90,7 +90,10 @@ high-value community contribution targets.
 Two channels, one signing key:
 
 - **Obtainium** via GitHub Releases — primary, available immediately.
-- **F-Droid main repo** — target. No IzzyOnDroid intermediate step.
+- **F-Droid main repo** — target. No IzzyOnDroid intermediate step. Metadata for
+  0.3.0/23 is written and lint-clean, but not yet submitted (no GitLab MR is
+  open, the listing is 404) and the first buildserver run is unproven. Submission
+  steps are in [`fdroiddata/SUBMITTING.md`](fdroiddata/SUBMITTING.md).
 
 Reproducible builds from day one. This is what makes the two channels
 compatible: one signing key across GitHub and F-Droid means users can move
@@ -102,16 +105,16 @@ F-Droid requirements to plan for:
 
 - Builds entirely from source on their build server. **No prebuilt `.so`
   files** — llama.cpp and ggml must compile inside their environment with a
-  pinned NDK version and pinned submodule commits in the metadata YAML. This is
-  the most common first-submission rejection for NDK-heavy apps; validate
-  locally with `fdroid build` before opening the MR.
-- **Anti-feature flags will apply** — expect DeviceAdmin from the
-  `BIND_DEVICE_ADMIN` receiver. Document the rationale in the listing rather
-  than treating it as a problem.
+  pinned NDK version and pinned submodule commits in the metadata YAML. The
+  recipe does this with `submodules: true` and `./app/build-native.sh`; the first
+  buildserver run is still the real test.
+- **DeviceAdmin is not an anti-feature** — F-Droid does not flag the
+  `BIND_DEVICE_ADMIN` receiver. Document the kiosk/Device Owner rationale in the
+  listing and `MaintainerNotes` instead of expecting a flag.
 - Model licensing is clean: Qwen3 is Apache 2.0 and Hugging Face is FOSS, so
   runtime model downloads do not trigger NonFreeAssets.
-- Review cycles are measured in weeks. Open the MR early, even as a placeholder;
-  Obtainium carries users in the meantime.
+- Review cycles are measured in weeks. Opening the submission MR is a pending
+  item; Obtainium carries users in the meantime.
 
 Licensing: Apache 2.0 is F-Droid-compatible, carries no anti-feature flag and
 adds a patent grant. Ship a `NOTICE` enumerating bundled components and their
@@ -133,6 +136,14 @@ obligations — keep it that way by recording every dependency's origin in
 
 ## Features required before community arrival
 
+- **Done (0.3.0):** honest numbers — the node advertises model capabilities
+  (including a derived `supports_tools`), exposes Prometheus metrics at
+  `/metrics`, and reports queue depth with `Retry-After` when busy.
+- **Done (0.3.0):** **Test this node** — a long-prompt smoke from Serve against
+  the phone's own server, persisted across relaunch.
+- **Done (0.3.0):** one-time update banner after an upgrade, driven by the
+  bundled changelog.
+- **Done (0.3.0):** mark-cost A/B debug setting for the CORE mark (#360).
 - **Done (0.3.0):** hardware detection + auto-config (RAM tier → model, context,
   threads), with the tier shown on Serve.
 - **Done (0.3.0):** benchmark mode — 128 tokens, prefill/decode, TTFT, thermal
@@ -159,11 +170,18 @@ driver one.
 
 ## Open items
 
+- **Second phone unmeasured.** Pixel 9 / a second physical phone has not run
+  the app; tier M and L defaults are unmeasured.
+- **F-Droid submission.** The 0.3.0/23 metadata is written and lint-clean but
+  not yet submitted; the listing is 404 and the first buildserver run is
+  unproven. See [`FDROID-GAPS.md`](FDROID-GAPS.md).
+- **`watts` unavailable.** Power figures need a USB power meter; none are
+  claimed.
 - **Thermal profiling under sustained load.** Two phones pegged at ~15 t/s will
   throttle within 10–15 minutes in cases. Measure sustained versus burst per
   device and ship per-device defaults rather than one global config.
-- **Mali fallback path.** Decide whether CPU-only mode is a shipped feature or a
-  documented limitation.
+- **Mali fallback path.** The shipped engine is CPU-only. Decide whether to keep
+  the GPU path documented as a limitation only or revisit it.
 - **Multi-node tooling.** The current setup is two phones behind LiteLLM with
   least-busy routing and health checks. If node count grows, that configuration
   becomes part of the product story.

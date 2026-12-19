@@ -286,6 +286,9 @@ local interface. An API key is mandatory whenever it is not loopback; the
 activity will not save an unsafe combination, while `POST /settings` stores it
 and the next start is refused with a visible error. See [`lan.md`](lan.md).
 
+Known non-functional 0.3.x caveat: Settings can show a red "will not fit"
+memory warning while the node is ready; this warning is not fixed in 0.3.0.
+
 ### Update banner (#371)
 
 On the first launch after a `versionCode` upgrade the app shows a wrapping
@@ -309,11 +312,12 @@ stored in SharedPreferences (`last_run_version_code`,
 export JAVA_HOME=$HOME/jdk-17
 export ANDROID_HOME=$HOME/Android/Sdk
 export PATH=$ANDROID_HOME/platform-tools:$PATH
-./app/sync-native.sh
-cd app
-GRADLE=$(find $HOME/.gradle/wrapper/dists/gradle-8.12.1-bin -name gradle -type f | head -1)
-$GRADLE --no-daemon --console=plain assembleDebug
+./app/build-native.sh
+./app/gradlew -p app --no-daemon --console=plain :app:assembleDebug
 ```
+
+The output below was captured during the 2026-10-17 spike with the then-current
+Gradle wrapper (historical; the current toolchain versions are in `BUILDING.md`).
 
 Captured:
 

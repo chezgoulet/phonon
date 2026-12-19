@@ -24,7 +24,7 @@ model_info:
   model_family: qwen
   speed_band: fast
   speed_source: measured
-  speed_decode_tps: 14.01
+  speed_decode_tps: 12.7   # illustrative (2026-12-19 v0.3.0 smoke); replaced by this node's value
 ```
 
 The `model_info` capability fields are additive and identical to the fields on

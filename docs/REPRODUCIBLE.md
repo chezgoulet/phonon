@@ -7,22 +7,31 @@ proof.
 
 ## Status
 
-Verified two ways.
+Current pin: stable NDK r30 **`30.0.16248370`** and llama.cpp `e9be3d8`.
+`.github/workflows/reproducible.yml` is green on `testing` at commit `8f89400`,
+and the v0.3.0 release workflow succeeded. The current workflow proves the
+**same-machine, two-path** property on CI: two clean checkouts at different
+absolute paths build byte-identical unsigned release APKs and the job fails if
+the digests differ. A **different-machine** comparison for v0.3.0 has not been
+run; the F-Droid buildserver is the second machine that will test it. No
+cross-machine v0.3.0 result is claimed here.
 
-**Same machine, two paths** — two builds at different paths on a clean GitHub
-runner produced the same APK:
+### Historical runs
+
+**Same machine, two paths (historical, NDK r30-rc1)** — two builds at different
+paths on a clean GitHub runner produced the same APK:
 
 ```
 sha256 2503a2d9175a36e0a6ba3231a345afbe133ccc5458318f18949c90565e6c734f
 commit 6a7af33, NDK 30.0.16138531
 ```
 
-That historical run used the then-pinned r30-rc1. The current pin is stable r30
-`30.0.16248370`; `.github/workflows/reproducible.yml` is the check that proves
-it with the new NDK.
+That run used the then-pinned r30-rc1 (`30.0.16138531`), not the current stable
+r30 pin `30.0.16248370`.
 
-**Different machines** — the shipped `v0.1.18` APK, built on a GitHub runner,
-was compared entry by entry against a rebuild of the same tag on our own host:
+**Different machines (historical, v0.1.18, 2026-10)** — the shipped `v0.1.18`
+APK, built on a GitHub runner, was compared entry by entry against a rebuild of
+the same tag on our own host:
 
 ```
 local rebuild (unsigned)  72cfdb750aa9e46f77e559d112bd73c12bcf5700d20ca509e6b47176af5f3610
@@ -31,12 +40,14 @@ entries compared: 120
 MATCH: every non-signature entry is identical
 ```
 
-The signature (`META-INF/`) is the only difference, and only because the local
-rebuild is unsigned. That is the property F-Droid needs: it can rebuild the tag
-and get the same code we signed.
+The signature (`META-INF/`) was the only difference, and only because the local
+rebuild was unsigned. That historical result is the property F-Droid needs: it
+can rebuild the tag and get the same code we signed. Repeating it with the
+current v0.3.0 pin on F-Droid's buildserver remains open.
 
-`.github/workflows/reproducible.yml` re-runs that comparison on every change to
-the app or the engine submodule, and fails the build if the bytes differ.
+`.github/workflows/reproducible.yml` re-runs the two-path comparison on every
+change to the app or the engine submodule, and fails the build if the bytes
+differ.
 
 ## How to verify
 
@@ -102,6 +113,7 @@ every APK we ship.
 - The signing step itself: the workflow above compares unsigned APKs. Signing
   is deterministic for the same key and the same input, but the reproducible
   check deliberately stops before it so that keys are not needed in CI.
-- Two machines with different NDK builds, rather than one machine and two
-  paths. F-Droid's buildserver is the real second machine; the workflow is the
-  closest stand-in available here.
+- A cross-machine comparison of v0.3.0 with the current NDK pin. The verified
+  current result is the CI two-path workflow at `8f89400` plus the green v0.3.0
+  release workflow; F-Droid's buildserver is the real second machine and that
+  run is still unproven.
