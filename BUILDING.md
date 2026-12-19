@@ -31,23 +31,21 @@ app/                                   Gradle project root (settings.gradle.kts)
 | ABI            | `arm64-v8a` only                                 |
 | Java/Kotlin    | 17                                               |
 | AGP / Kotlin   | 9.5.3 / 2.5.0                                   |
-| versionCode    | 1                                                |
-| versionName    | 0.1.0                                            |
+| versionCode    | 23                                               |
+| versionName    | 0.3.0                                            |
 
 ## Toolchain
 
 * **JDK 17** (source/target 17). F-Droid's buildserver provides a FOSS JDK; do
   not require Oracle JDK.
 * **Android SDK**, platform 37.1 and build-tools matching AGP 9.5.3.
-* **Android NDK `30.0.16138531`** as pinned in `app/app/build.gradle.kts`
-  (`ndkVersion`).
+* **Android NDK `30.0.16248370`** (stable r30) as pinned in
+  `app/app/build.gradle.kts` (`ndkVersion`).
 
-  This is the **r30-rc1** revision and it is pinned deliberately: every number in
-  `docs/performance.md` was produced with it, and it is the NDK installed on the
-  reference build host. If the F-Droid buildserver cannot fetch an rc through
-  `sdkmanager`, switch to the stable r30 revision **`30.0.16248370`**, update
-  `ndkVersion` and `ANDROID_NDK_VERSION` together, and re-run the benchmark
-  before publishing numbers — a different NDK is a different compiler.
+  This is the stable r30 revision, replacing the earlier r30-rc1 pin. It is the
+  NDK installed on the reference build host. A different NDK is a different
+  compiler: update `ndkVersion` and `ANDROID_NDK_VERSION` together and re-run
+  the benchmark before publishing numbers.
 
 ## Native code: llama.cpp / ggml
 
@@ -67,7 +65,7 @@ the measured numbers in `docs/performance.md` belong to this revision.
 
 ### Building the native artifacts
 
-    export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16138531
+    export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370
     ./app/build-native.sh
 
 That script configures llama.cpp for `arm64-v8a`, `android-31`, shared libraries,
@@ -92,7 +90,7 @@ applies.
 ### Building locally (mirrors what the buildserver does)
 
     git submodule update --init --recursive
-    export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16138531
+    export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370
     ./app/build-native.sh
     ./app/gradlew -p app :app:assembleDebug      # or :app:assembleRelease
 
@@ -119,7 +117,7 @@ F-Droid- and GitHub-signed APKs to have different signatures.
 |--------------|----------------------------------------------------|
 | JDK          | 17                                                 |
 | Android SDK  | platform 37.1, build-tools for AGP 9.5.3           |
-| Android NDK  | `30.0.16138531` (r30-rc1), pinned and measured     |
+| Android NDK  | `30.0.16248370` (stable r30), pinned and measured  |
 | Gradle       | wrapper in `app/`, distribution pinned             |
 | CMake / Ninja| 3.22.1 / Ninja (provided by AGP + SDK)             |
 | ABI          | arm64-v8a                                          |
