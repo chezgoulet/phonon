@@ -165,6 +165,28 @@ fun PhononApp() {
     var tabName by rememberSaveable { mutableStateOf(Tab.Serve.name) }
     var bypassSetup by rememberSaveable { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
+    val appScope = rememberCoroutineScope()
+    var smoke by remember {
+        mutableStateOf(AgentTurnSmoke.parseStored(settings.nodeSmokeHistory.firstOrNull()?.toString()))
+    }
+    var smokeRunning by remember { mutableStateOf(false) }
+    var smokeDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var updateBannerText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // #371: one change card per versionCode after an upgrade, never on a fresh
+    // install, and only when the build actually carried that version's changelog.
+    LaunchedEffect(Unit) {
+        val current = BuildConfig.VERSION_CODE
+        val previous = settings.lastRunVersionCode
+        val dismissed = settings.updateBannerDismissedVersionCode
+        val changelog = UpdateBanner.readChangelog(context)
+        if (UpdateBanner.shouldShow(previous, current, dismissed, changelog)) {
+            updateBannerText = changelog
+        }
+        if (previous == 0 || current > previous) {
+            settings.lastRunVersionCode = current
+        }
+    }
 
     // The poll reads /health, the benchmark state and the download state. It
     // used to run all three on the composition thread, where the first two
@@ -252,6 +274,25 @@ fun PhononApp() {
                             }
                         },
                         onCancelBenchmark = { AppState.service?.uiCancelBenchmark() },
+                        smoke = smoke,
+                        smokeRunning = smokeRunning,
+                        onRunSmoke = {
+                            if (!smokeRunning) {
+                                smokeRunning = true
+                                smokeDialog = null
+                                appScope.launch {
+                                    val outcome = withContext(Dispatchers.IO) {
+                                        AgentTurnSmoke.run(settings)
+                                    }
+                                    smokeRunning = false
+                                    when (outcome) {
+                                        is SmokeOutcome.Success -> smoke = outcome.result
+                                        is SmokeOutcome.Refused -> smokeDialog = outcome.message
+                                        is SmokeOutcome.Failed -> smokeDialog = outcome.message
+                                    }
+                                }
+                            }
+                        },
                     )
                     Tab.Models -> ModelsScreen(
                         context = context,
@@ -275,6 +316,80 @@ fun PhononApp() {
 
     if (showLog) {
         LogDialog(onDismiss = { showLog = false })
+    }
+
+    smokeDialog?.let { message ->
+        AlertDialog(
+            onDismissRequest = { smokeDialog = null },
+            containerColor = PhononColors.Surface,
+            title = { Text("Test this node", color = PhononColors.Text) },
+            text = {
+                Text(
+                    message,
+                    color = PhononColors.TextDim,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { smokeDialog = null }) {
+                    Text("Close", color = PhononColors.Cyan)
+                }
+            },
+        )
+    }
+
+    updateBannerText?.let { text ->
+        fun dismissUpdateBanner() {
+            settings.updateBannerDismissedVersionCode = BuildConfig.VERSION_CODE
+            settings.lastRunVersionCode = BuildConfig.VERSION_CODE
+            updateBannerText = null
+        }
+        AlertDialog(
+            onDismissRequest = { dismissUpdateBanner() },
+            containerColor = PhononColors.Surface,
+            title = {
+                Text(
+                    "What changed in ${BuildConfig.VERSION_NAME}",
+                    color = PhononColors.Text,
+                )
+            },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text,
+                        color = PhononColors.TextDim,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = UpdateBanner.releaseNotesUrl(BuildConfig.VERSION_NAME)
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)),
+                        )
+                    } catch (_: Throwable) {
+                        // A phone with no browser still gets the card dismissed;
+                        // the URL is also the tag named in the changelog.
+                    }
+                    dismissUpdateBanner()
+                }) {
+                    Text("Release notes", color = PhononColors.Cyan)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dismissUpdateBanner() }) {
+                    Text("Dismiss", color = PhononColors.TextDim)
+                }
+            },
+        )
     }
 }
 
@@ -388,6 +503,9 @@ private fun ServeScreen(
     benchmark: BenchmarkState?,
     onRunBenchmark: () -> Unit,
     onCancelBenchmark: () -> Unit,
+    smoke: SmokeResult?,
+    smokeRunning: Boolean,
+    onRunSmoke: () -> Unit,
 ) {
     val context = LocalContext.current
     val tierLine = remember { HardwareProfile.detect(context).summary }
@@ -436,7 +554,9 @@ private fun ServeScreen(
     // the generating state drops to half the motes at 20 fps. Idle is always
     // the full animation, whatever this says.
     val animateGenerating = settings.animateAvatarWhileGenerating
-    val reducedAvatar = kind == AvatarKind.Generating && !animateGenerating
+    val debugHold = settings.debugHoldMarkWhileGenerating
+    val markAnimate = animateGenerating && !debugHold
+    val reducedAvatar = kind == AvatarKind.Generating && !markAnimate
     Column(
         Modifier
             .fillMaxSize()
@@ -458,7 +578,7 @@ private fun ServeScreen(
             Avatar(
                 kind = kind,
                 tps = tps,
-                animate = settings.animateAvatarWhileGenerating,
+                animate = markAnimate,
                 modifier = Modifier.size(156.dp),
             )
             Spacer(Modifier.width(18.dp))
@@ -566,6 +686,12 @@ private fun ServeScreen(
             state = benchmark,
             onRun = onRunBenchmark,
             onCancel = onCancelBenchmark,
+        )
+        Spacer(Modifier.height(14.dp))
+        NodeSmokeCard(
+            result = smoke,
+            running = smokeRunning,
+            onRun = onRunSmoke,
         )
         Spacer(Modifier.height(12.dp))
         RecentActivity(health = health, accent = accent)
@@ -1060,6 +1186,95 @@ private fun BenchmarkCard(
             Spacer(Modifier.height(4.dp))
             Text(it, color = PhononColors.Danger, fontSize = 11.sp, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun NodeSmokeCard(
+    result: SmokeResult?,
+    running: Boolean,
+    onRun: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RectangleShape)
+            .background(PhononColors.Surface)
+            .border(1.dp, PhononColors.Border, RectangleShape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "TEST THIS NODE",
+                color = PhononColors.TextDim,
+                style = CoreType.micro,
+            )
+            Spacer(Modifier.weight(1f))
+            if (running) {
+                Text("RUNNING", color = PhononColors.Cyan, style = CoreType.microSmall)
+                Spacer(Modifier.width(8.dp))
+            }
+            TextButton(enabled = !running, onClick = onRun) {
+                Text(
+                    if (running) "Running…" else if (result == null) "Run test" else "Run again",
+                    color = if (running) PhononColors.TextDim else PhononColors.Cyan,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+        when {
+            running -> Text(
+                "Running the release-gate turn: a ~2.5K-token prompt and 128 tokens " +
+                    "through this phone's own API. Serving continues.",
+                color = PhononColors.TextDim,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            result != null -> {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        "%.1f".format(result.wallMs / 1000.0),
+                        color = PhononColors.Text,
+                        style = CoreType.metric.copy(fontSize = 24.sp, lineHeight = 26.sp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "s wall",
+                        color = PhononColors.TextDim,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "prefill %.1f tok/s · decode %.1f tok/s".format(
+                        result.prefillTps,
+                        result.decodeTps,
+                    ),
+                    color = PhononColors.Text,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "%d prompt tokens · %d generated · %s".format(
+                        result.promptTokens,
+                        result.completionTokens,
+                        result.timestamp.replace("T", " ").removeSuffix("Z") + " UTC",
+                    ),
+                    color = PhononColors.TextDim.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+            else -> Text(
+                "The release-gate smoke: a ~2.5K-token prompt plus 128 generated tokens " +
+                    "through this phone's own /v1 endpoint. It refuses while a client request is in flight.",
+                color = PhononColors.TextDim,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
         }
     }
 }
@@ -2200,6 +2415,24 @@ private fun PerformanceCard(
             fontSize = 11.sp,
             lineHeight = 16.sp,
         )
+        if (BuildConfig.DEBUG) {
+            var debugHold by remember { mutableStateOf(settings.debugHoldMarkWhileGenerating) }
+            Spacer(Modifier.height(4.dp))
+            ToggleRow(
+                "Debug: hold mark static while generating (A/B)",
+                debugHold,
+            ) { on ->
+                debugHold = on
+                settings.debugHoldMarkWhileGenerating = on
+            }
+            Text(
+                "Debug-only control for the mark-cost A/B. Forces the held static frame even " +
+                    "when animation is on; shipped default is unchanged.",
+                color = PhononColors.TextDim,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
         Text("Shape", color = PhononColors.Text, fontSize = 13.sp)

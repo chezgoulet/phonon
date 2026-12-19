@@ -222,6 +222,23 @@ local interface. An API key is mandatory whenever it is not loopback; the
 activity will not save an unsafe combination, while `POST /settings` stores it
 and the next start is refused with a visible error. See [`lan.md`](lan.md).
 
+### Update banner (#371)
+
+On the first launch after a `versionCode` upgrade the app shows a wrapping
+change dialog titled "What changed in <versionName>" with the release note text
+and **Release notes** (`https://github.com/chezgoulet/phonon/releases/tag/v<versionName>`)
+and **Dismiss** buttons. Dismissing records the versionCode permanently; a fresh
+install (no earlier recorded versionCode) shows nothing.
+
+The text is not written in Kotlin: the Gradle task `generateVersionChangelog`
+reads `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (from the
+repo root) and emits `res/raw/update_changelog.txt` into a generated resource
+directory wired into every variant. If the file for the current versionCode is
+absent the task emits an empty resource, the build still succeeds, and the
+banner stays hidden. The last run versionCode and the dismissed versionCode are
+stored in SharedPreferences (`last_run_version_code`,
+`update_banner_dismissed_version`).
+
 ## Build and install
 
 ```bash

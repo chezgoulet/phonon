@@ -247,6 +247,33 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ANIMATE_GENERATING, value).apply()
 
     /**
+     * Debug-only A/B control (#360): force the generating mark to the held
+     * static frame even when animation is otherwise on. Never changes the
+     * shipped [animateAvatarWhileGenerating] default; the Settings card only
+     * exposes this in debug builds.
+     */
+    var debugHoldMarkWhileGenerating: Boolean
+        get() = prefs.getBoolean(KEY_DEBUG_HOLD_MARK, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEBUG_HOLD_MARK, value).apply()
+
+    /**
+     * The last installed versionCode this app has launched with. 0 means a
+     * fresh install (no earlier version), so the update banner stays hidden.
+     */
+    var lastRunVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_RUN_VERSION_CODE, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_RUN_VERSION_CODE, value).commit()
+        }
+
+    /** The versionCode whose update change card the user dismissed forever. */
+    var updateBannerDismissedVersionCode: Int
+        get() = prefs.getInt(KEY_UPDATE_BANNER_DISMISSED_VERSION, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_UPDATE_BANNER_DISMISSED_VERSION, value).commit()
+        }
+
+    /**
      * Whether the operator wants the server running. Persisted so an explicit
      * Stop survives a service restart; autoStart alone cannot express "stopped".
      */
@@ -652,6 +679,25 @@ class Settings(context: Context) {
         prefs.edit().putString(KEY_BENCHMARK_HISTORY, array.toString()).apply()
     }
 
+    /** "Test this node" results, newest first, capped at [MAX_SMOKE_HISTORY]. */
+    val nodeSmokeHistory: List<JSONObject>
+        get() {
+            val raw = prefs.getString(KEY_NODE_SMOKE_HISTORY, null) ?: return emptyList()
+            return try {
+                val array = org.json.JSONArray(raw)
+                (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+    fun appendNodeSmoke(result: JSONObject) {
+        val trimmed = (listOf(result) + nodeSmokeHistory).take(MAX_SMOKE_HISTORY)
+        val array = org.json.JSONArray()
+        trimmed.forEach { array.put(it) }
+        prefs.edit().putString(KEY_NODE_SMOKE_HISTORY, array.toString()).apply()
+    }
+
     fun asJson(): String = org.json.JSONObject().apply {
         put("model_path", modelPath)
         put("context", contextSize)
@@ -697,6 +743,7 @@ class Settings(context: Context) {
         const val DEFAULT_KEEP_WARM_INTERVAL_S = 45
         const val MAX_CONTEXT = 65_536
         const val MAX_BENCHMARK_HISTORY = 10
+        const val MAX_SMOKE_HISTORY = 5
 
         /** Control and /v1 requests per minute per client; 0 disables. */
         const val DEFAULT_RATE_LIMIT_PER_MIN = 600
@@ -774,6 +821,7 @@ class Settings(context: Context) {
         private const val KEY_MODEL_CHOSEN = "model_chosen_by_user"
         private const val KEY_AUTO_CONFIG_DONE = "auto_config_done"
         private const val KEY_BENCHMARK_HISTORY = "benchmark_history"
+        private const val KEY_NODE_SMOKE_HISTORY = "node_smoke_history"
         private const val KEY_PERF_THREADS_SET = "perf_threads_set"
         private const val KEY_PERF_CPU_RANGE = "perf_cpu_range"
         private const val KEY_PERF_CPU_RANGE_SET = "perf_cpu_range_set"
@@ -790,6 +838,9 @@ class Settings(context: Context) {
         private const val KEY_GATEWAY_URL = "gateway_url"
         private const val KEY_GATEWAY_NODE_ID = "gateway_node_id"
         private const val KEY_ANIMATE_GENERATING = "animate_avatar_while_generating"
+        private const val KEY_DEBUG_HOLD_MARK = "debug_hold_mark_while_generating"
+        private const val KEY_LAST_RUN_VERSION_CODE = "last_run_version_code"
+        private const val KEY_UPDATE_BANNER_DISMISSED_VERSION = "update_banner_dismissed_version"
         private const val KEY_PRESENCE_SHAPE = "visual_shape_presence"
         private const val KEY_SERVING_REQUESTED = "serving_requested"
         private const val KEY_RATE_LIMIT_PER_MIN = "rate_limit_per_min"

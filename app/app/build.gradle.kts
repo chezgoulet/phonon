@@ -1,3 +1,11 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -122,6 +130,50 @@ dependencies {
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.excludes.add("lib/arm64-v8a/libphonon-fadvise.so")
+    }
+}
+
+/**
+ * Turn the release changelog for this versionCode into a raw resource the
+ * in-app update card reads (#371). A missing file generates an empty resource
+ * rather than failing the build or inventing text; the banner then stays off.
+ */
+abstract class GenerateVersionChangelog : DefaultTask() {
+    @get:InputFiles
+    @get:Optional
+    abstract val changelogFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val rawDir = outputDir.get().asFile.resolve("raw")
+        rawDir.mkdirs()
+        val source = changelogFiles.files.firstOrNull { it.isFile }
+        val text = try {
+            source?.readText(Charsets.UTF_8) ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+        rawDir.resolve("update_changelog.txt").writeText(text, Charsets.UTF_8)
+    }
+}
+
+val appVersionCode: Int = android.defaultConfig.versionCode ?: 0
+val changelogPath = "fastlane/metadata/android/en-US/changelogs/$appVersionCode.txt"
+val versionChangelogFile: File = rootProject.projectDir.parentFile?.resolve(changelogPath)
+    ?: file("../../$changelogPath")
+val generateVersionChangelog = tasks.register<GenerateVersionChangelog>("generateVersionChangelog") {
+    changelogFiles.from(versionChangelogFile)
+    outputDir.set(layout.buildDirectory.dir("generated/phononChangelog/res"))
+}
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(
+            generateVersionChangelog,
+            GenerateVersionChangelog::outputDir,
+        )
     }
 }
 

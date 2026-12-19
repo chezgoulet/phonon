@@ -46,6 +46,28 @@ start while it runs.
 The last ten runs are stored in the settings store. The Serve card shows the
 newest; the device report includes all stored runs.
 
+## Test this node (#364)
+
+The Serve screen also has **Test this node**, which runs the release gate's long
+agent-turn smoke against the phone's own server:
+
+- Prompt: the same deterministic ~2,500-character-budget word prompt as
+  `tools/smoke-long-prompt.sh` (`~2K` tokens on Qwen3.5-2B).
+- Request: `POST /v1/chat/completions`, one user message, `temperature: 0`,
+  `max_tokens: 128`, `ignore_eos: true`, non-streaming.
+- Refusal: if `/health` reports `requests_in_flight > 0`, the runner refuses
+  with a wrapping dialog instead of queueing another request.
+- Result: wall-clock seconds from the app process, plus `prefill` and `decode`
+  tok/s from the response's own `timings.prompt_per_second` and
+  `timings.predicted_per_second`.
+- Storage: the newest five results are stored with a UTC ISO timestamp in
+  SharedPreferences (`node_smoke_history`); the Serve card shows the last one.
+
+Measured on the Pixel 7 on 2026-12-19 (debug build, visible/top-app, Qwen3.5-2B
+Q4_K_M, 32K context): **31.8 s wall, 1983 prompt tokens, 128 generated, prefill
+91.8 tok/s, decode 12.6 tok/s**. A separate request held in flight made the
+button refuse with the in-flight message and stored nothing.
+
 ## What the numbers mean
 
 - **`decode_tps` is the throughput that matters** for agent work. Prefill is a

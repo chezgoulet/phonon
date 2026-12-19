@@ -214,6 +214,58 @@ Full animation now costs about two and a half percent of decode, which is small
 enough to be a real choice rather than a toy. The setting stays off by default
 and its label now states the price.
 
+## Mark motion cost A/B — 2026-12-19 (#360)
+
+The current BENCH `MarkView` was measured against itself with the new
+debug-only held-static control (`Settings.debugHoldMarkWhileGenerating`, shown
+under Settings → Performance only in debug builds). The shipped
+`animateAvatarWhileGenerating` default was not changed.
+
+Method: Pixel 7 (`panther`), app 0.2.2 debug (versionCode 22), Qwen3.5-2B
+Q4_K_M, 32K context, visible/top-app, 2 threads on cores 6-7, `-tb 4`, mmap,
+screen on, USB power. One 128-token greedy request through the app's own
+`/v1/chat/completions` per arm (`temperature: 0`, `ignore_eos: true`,
+non-streaming), read from `timings.predicted_per_second`. The same request was
+alternated between the mark animating and held static for six pairs (order
+flipped each pair); one warm-up per arm was discarded. Both arms had
+`animate_avatar_while_generating=true`; the held arm added the debug hold flag so
+the only difference was `MarkView.setHeld`. Phone temperature 24–30 °C across
+the session.
+
+| Pair | Animating tok/s | Held tok/s | Held − Animating (tok/s) | % of held |
+|---:|---:|---:|---:|---:|
+| 1 | 15.122 | 15.193 | +0.071 | +0.47% |
+| 2 | 15.060 | 15.211 | +0.151 | +0.99% |
+| 3 | 15.075 | 15.101 | +0.026 | +0.17% |
+| 4 | 15.049 | 15.120 | +0.071 | +0.47% |
+| 5 | 15.046 | 15.140 | +0.094 | +0.62% |
+| 6 | 14.997 | 15.122 | +0.125 | +0.83% |
+
+**Median paired difference: +0.083 tok/s (0.55% of held). Spread: +0.026 to
++0.151 tok/s (+0.17% to +0.99%).** Every pair moved the same direction, so the
+held-static mark does cost a small real amount, but less than one percent of
+decode.
+
+**Recommendation: on by default.** The measured cost is under 1% of decode and
+does not justify hiding the mark while serving; charger-gating adds complexity
+for no measured benefit. This is a recommendation only — the shipped default
+remains off until the owner decides.
+
+Device pass on the same build:
+
+- Serve → **Test this node** ran through the UI and showed `31.8 s wall`,
+  `prefill 91.8 tok/s`, `decode 12.6 tok/s`, `1983 prompt tokens · 128
+  generated`, and the UTC timestamp; the result survived relaunch.
+- With a real client request in flight, the button showed the wrapping
+  "A client request is in flight…" dialog with a Close button and issued no
+  second request (`requests_in_flight` returned to 0 when the client finished).
+- The debug hold toggle renders as a wrapping row in both dark and light; the
+  Serve card and refusal dialog wrap without clipping in both themes.
+- The update banner (#371, documented in `docs/app.md`) showed on a simulated
+  upgrade from versionCode 21 to 22 in both dark and light, long text wrapped
+  inside the dialog, and Dismiss persisted across force-stop and relaunch. No
+  banner appeared on a fresh install.
+
 ## Regression checks on the final build
 
 | Check | Result |
