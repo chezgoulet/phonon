@@ -7,7 +7,7 @@ android {
     namespace = "org.phononai.app"
     compileSdk = 37
     compileSdkMinor = 1
-    ndkVersion = "30.0.16138531"
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "org.phononai.app"
