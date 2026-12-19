@@ -35,13 +35,11 @@ Builds:
     build:
       - ./app/gradlew -p app assembleRelease
     output: app/app/build/outputs/apk/release/app-release-unsigned.apk
-    # CONFIRM: the buildserver must offer this NDK. It is r30-rc1, and every
-    # measured number was produced with it. A release candidate may not exist
-    # on the buildserver; if sdkmanager cannot fetch it, move ndkVersion,
-    # ANDROID_NDK_VERSION and this field together to a stable NDK, then re-run
-    # the benchmarks before publishing any performance figure — the sustained
-    # tokens-per-second numbers in the release notes are NDK-dependent.
-    ndk: 30.0.16138531
+    # CONFIRM: the buildserver must offer this NDK. Every measured number is
+    # NDK-dependent; if sdkmanager cannot fetch 30.0.16248370, move
+    # ndkVersion, ANDROID_NDK_VERSION and this field together and re-run the
+    # benchmarks before publishing any performance figure.
+    ndk: 30.0.16248370
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags

@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 env:
-  ANDROID_NDK_VERSION: '30.0.16138531'
+  ANDROID_NDK_VERSION: '30.0.16248370'
 
 jobs:
   twice:
@@ -62,7 +62,7 @@ jobs:
           SDKM="$(find "$SDK/cmdline-tools" -maxdepth 4 -name sdkmanager -type f | sort | tail -n1)"
           test -n "$SDKM" || { echo "::error::no sdkmanager"; exit 1; }
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" --channel=3 "ndk;${ANDROID_NDK_VERSION}"
+          "$SDKM" "ndk;${ANDROID_NDK_VERSION}"
           echo "ANDROID_NDK_HOME=$SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           test -d "$SDK/ndk/${ANDROID_NDK_VERSION}"
 

@@ -27,7 +27,7 @@ BUILD="${PHONON_NATIVE_BUILD:-$ROOT/.native-build}"
 
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 if [[ -z "$NDK" || ! -f "$NDK/build/cmake/android.toolchain.cmake" ]]; then
-  echo "error: set ANDROID_NDK_HOME to an Android NDK (30.0.16138531 for this project)" >&2
+  echo "error: set ANDROID_NDK_HOME to an Android NDK (30.0.16248370 for this project)" >&2
   exit 1
 fi
 
