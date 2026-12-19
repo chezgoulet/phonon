@@ -18,7 +18,22 @@ litellm_params:
   timeout: 1800
   stream_timeout: 1800
   max_retries: 0
+model_info:
+  context_window: 32768
+  supports_tools: true
+  model_family: qwen
+  speed_band: fast
+  speed_source: measured
+  speed_decode_tps: 14.01
 ```
+
+The `model_info` capability fields are additive and identical to the fields on
+`/health`; `model_info.id` is added on update as before. A gateway rule can
+route on `context_window`, `supports_tools`, `model_family`, `speed_band` and
+`speed_source` (and the numeric `speed_decode_tps` when present). `speed_source`
+is `measured` from this device's own live/tuning/benchmark figures, `estimated`
+from the catalog's reference-device run, or `unknown`; the value is null/omitted
+when unknown.
 
 `phone-<shortid>` comes from a generated id stored once in settings, so a
 restart, a model switch or an IP change updates the same entry.

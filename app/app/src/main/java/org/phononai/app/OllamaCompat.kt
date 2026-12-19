@@ -2,6 +2,9 @@ package org.phononai.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.time.Instant
 
 /**
@@ -498,4 +501,161 @@ object OllamaCompat {
 private fun JSONObject.text(key: String): String {
     val value = opt(key) ?: return ""
     return if (value == JSONObject.NULL) "" else value.toString()
+}
+
+/**
+ * Whether the served model's own GGUF chat template supports tool calling.
+ *
+ * llama-server runs with `--jinja` and the model's embedded template, so the
+ * template is the authority: a template that only formats chat turns cannot
+ * accept an OpenAI/Ollama `tools` request just because the API surface exists.
+ * Unreadable metadata, a missing template, or a template without tool markers
+ * all answer false; capability is never assumed.
+ */
+object ModelTemplateCapability {
+
+    private const val CHAT_TEMPLATE_KEY = "tokenizer.chat_template"
+    private const val MAX_KEY_BYTES = 1_048_576L
+    private const val MAX_TEMPLATE_BYTES = 64L * 1024L * 1024L
+
+    private val toolsControl = Regex("""\{%-?\s*(?:if|elif|for)\b[^%]*\btools\b""")
+    private val toolCalls = Regex("""\btool_calls\b""")
+    private val toolRole = Regex("""(?:\.role|\[\s*['"]role['"]\s*\])\s*==\s*['"]tool['"]""")
+
+    fun supportsTools(template: String?): Boolean {
+        if (template.isNullOrBlank()) return false
+        return toolsControl.containsMatchIn(template) ||
+            toolCalls.containsMatchIn(template) ||
+            toolRole.containsMatchIn(template)
+    }
+
+    /** Read `tokenizer.chat_template` from a GGUF header, or null if absent. */
+    fun chatTemplate(file: File): String? {
+        if (!file.isFile) return null
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val magic = ByteArray(4)
+                raf.readFully(magic)
+                if (magic[0] != 'G'.code.toByte() || magic[1] != 'G'.code.toByte() ||
+                    magic[2] != 'U'.code.toByte() || magic[3] != 'F'.code.toByte()
+                ) {
+                    return null
+                }
+                val version = readU32(raf)
+                if (version != 2L && version != 3L) return null
+                readU64(raf) // tensor count
+                val kvCount = readU64(raf)
+                var i = 0L
+                while (i < kvCount) {
+                    val key = readString(raf, MAX_KEY_BYTES) ?: return null
+                    val type = readU32(raf).toInt()
+                    if (key == CHAT_TEMPLATE_KEY && type == 8) {
+                        return readString(raf, MAX_TEMPLATE_BYTES)
+                    }
+                    skipValue(raf, type, 0)
+                    i++
+                }
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
+    fun supportsTools(file: File): Boolean {
+        val exists = file.isFile
+        val key = CacheKey(
+            path = file.absolutePath,
+            length = if (exists) file.length() else -1L,
+            modified = if (exists) file.lastModified() else 0L,
+        )
+        if (key == cachedKey) return cachedResult
+        val result = supportsTools(chatTemplate(file))
+        cachedKey = key
+        cachedResult = result
+        return result
+    }
+
+    private data class CacheKey(val path: String, val length: Long, val modified: Long)
+    private var cachedKey: CacheKey? = null
+    private var cachedResult = false
+
+    private fun remaining(raf: RandomAccessFile): Long = raf.length() - raf.filePointer
+
+    private fun skip(raf: RandomAccessFile, bytes: Long) {
+        if (bytes < 0 || bytes > remaining(raf)) throw IOException("truncated GGUF")
+        raf.seek(raf.filePointer + bytes)
+    }
+
+    private fun readU8(raf: RandomAccessFile): Int {
+        val value = raf.read()
+        if (value < 0) throw IOException("truncated GGUF")
+        return value
+    }
+
+    private fun readU16(raf: RandomAccessFile): Int =
+        readU8(raf) or (readU8(raf) shl 8)
+
+    private fun readU32(raf: RandomAccessFile): Long =
+        readU16(raf).toLong() or (readU16(raf).toLong() shl 16)
+
+    private fun readU64(raf: RandomAccessFile): Long {
+        val low = readU32(raf)
+        val high = readU32(raf)
+        if (high and 0x8000_0000L != 0L) throw IOException("GGUF length out of range")
+        return low or (high shl 32)
+    }
+
+    private fun readString(raf: RandomAccessFile, maxBytes: Long): String? {
+        val length = readU64(raf)
+        if (length < 0 || length > remaining(raf)) throw IOException("truncated GGUF string")
+        if (length > maxBytes) {
+            skip(raf, length)
+            return null
+        }
+        val bytes = ByteArray(length.toInt())
+        raf.readFully(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun skipValue(raf: RandomAccessFile, type: Int, depth: Int) {
+        if (depth > 8) throw IOException("GGUF array nesting too deep")
+        when (type) {
+            0, 1, 7 -> skip(raf, 1)
+            2, 3 -> skip(raf, 2)
+            4, 5, 6 -> skip(raf, 4)
+            8 -> {
+                val length = readU64(raf)
+                skip(raf, length)
+            }
+            9 -> {
+                val elemType = readU32(raf).toInt()
+                val count = readU64(raf)
+                if (count < 0) throw IOException("negative GGUF array count")
+                val fixedSize = when (elemType) {
+                    0, 1, 7 -> 1L
+                    2, 3 -> 2L
+                    4, 5, 6 -> 4L
+                    10, 11, 12 -> 8L
+                    else -> null
+                }
+                if (fixedSize != null) {
+                    if (count > remaining(raf) / fixedSize) throw IOException("truncated GGUF array")
+                    skip(raf, count * fixedSize)
+                } else {
+                    // Strings/nested arrays need per-element lengths; each takes
+                    // at least 8 bytes for its length or element type/count.
+                    if (count > remaining(raf) / 8L) throw IOException("truncated GGUF array")
+                    var i = 0L
+                    while (i < count) {
+                        skipValue(raf, elemType, depth + 1)
+                        i++
+                    }
+                }
+            }
+            10, 11, 12 -> skip(raf, 8)
+            else -> throw IOException("unknown GGUF value type $type")
+        }
+    }
 }

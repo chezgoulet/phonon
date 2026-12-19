@@ -6,6 +6,46 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 
+/**
+ * What this node can do, shared by /health and the gateway registration body
+ * so a router can route by capability instead of by a model name. Every field
+ * is additive to both surfaces.
+ *
+ * [speedBand] comes from a real measurement on this device when one exists
+ * (live decode, the stored per-SoC tuning profile, or a stored benchmark);
+ * otherwise [speedSource] is "estimated" from the catalog's reference-device
+ * run, or "unknown" when the catalog has no measurement either.
+ */
+data class ModelCapabilities(
+    val contextWindow: Int,
+    val supportsTools: Boolean,
+    val modelFamily: String,
+    val speedBand: String,
+    val speedSource: String,
+    val decodeTps: Double? = null,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("context_window", contextWindow)
+        put("supports_tools", supportsTools)
+        put("model_family", modelFamily)
+        put("speed_band", speedBand)
+        put("speed_source", speedSource)
+        if (decodeTps != null) put("speed_decode_tps", decodeTps)
+    }
+
+    companion object {
+        const val FAST_MIN_TPS = 8.0
+        const val MEDIUM_MIN_TPS = 4.0
+
+        fun bandFor(decodeTps: Double?): String = when {
+            decodeTps == null || decodeTps.isNaN() || decodeTps <= 0.0 -> "unknown"
+            decodeTps >= FAST_MIN_TPS -> "fast"
+            decodeTps >= MEDIUM_MIN_TPS -> "medium"
+            else -> "slow"
+        }
+    }
+}
+
 /** The outcome of one gateway call, in words the operator can act on. */
 sealed class GatewayResult {
     object Ok : GatewayResult()
@@ -58,6 +98,7 @@ class LiteLlmRegistrar(
     private val apiBase: String,
     private val nodeKey: String,
     private val timeoutMs: Int = 15_000,
+    private val capabilities: ModelCapabilities? = null,
 ) : GatewayRegistrar {
 
     private val base = baseUrl.trim().trimEnd('/')
@@ -120,9 +161,10 @@ class LiteLlmRegistrar(
     }
 
     private fun update(id: String): GatewayResult {
-        val body = payload().apply {
-            put("model_info", JSONObject().put("id", id))
-        }
+        val body = payload()
+        val info = body.optJSONObject("model_info") ?: JSONObject()
+        info.put("id", id)
+        body.put("model_info", info)
         val response = try {
             request("POST", "/model/update", body.toString())
         } catch (t: Throwable) {
@@ -189,6 +231,10 @@ class LiteLlmRegistrar(
                 put("max_retries", 0)
             },
         )
+        // Capability metadata stays in model_info: LiteLLM exposes it from
+        // /model/info and routing rules can match it, while a gateway that
+        // does not know these keys ignores them additively.
+        capabilities?.let { put("model_info", it.toJson()) }
     }
 
     private data class Response(val status: Int, val body: String) {
