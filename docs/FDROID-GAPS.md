@@ -42,7 +42,7 @@ blockers recorded there are closed in the repository.
    earlier engines/NDKs and stay labelled historical; the 2026-12-19 v0.3.0
    smoke is a single pass, not a benchmark. Re-run benchmarks before publishing
    figures measured with a different NDK.
-2. **The metadata is not yet submitted.** The draft is at
+2. **The metadata submission is not yet made.** The draft is at
    [`fdroiddata/com.phononai.app.yml`](fdroiddata/com.phononai.app.yml) and is
    versioned with the app at 0.3.0/23. It passes `fdroid lint` (fdroidserver
    2.4.5, against fdroiddata's own `config/categories.yml`) with no findings.
