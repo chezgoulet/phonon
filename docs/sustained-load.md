@@ -25,9 +25,10 @@ one-off short generation is faster than any continuous rate on this hardware, so
 measuring decay against the burst reports the difference between burst and
 steady state as if it were heat.
 
-## Result — Pixel 7, Qwen3.5-2B Q4_K_M, 32K context
+## Historical result — 2026-10-17 — Pixel 7, Qwen3.5-2B Q4_K_M, 32K context
 
-Two threads pinned to cores 6–7, `GGML_CPU_REPACK=ON`, screen on, USB power.
+Historical measurement log (not v0.3.0): two threads pinned to cores 6–7,
+`GGML_CPU_REPACK=ON`, screen on, USB power.
 
 | Regime | n | decode median | decode min–max | prefill median | battery °C |
 |---|---|---|---|---|---|
@@ -51,7 +52,7 @@ generations) to 6.16 (last three) — about 6% — while battery temperature ros
   6.54 tok/s, not 8.37, so the burst number reflects a short, cold, one-off run
   rather than a state the device can be brought back to by idling.
 
-## 0.1.14 — runtime variants and the tuned profile
+## Historical — app 0.1.14 — runtime variants and the tuned profile (2026-10-19)
 
 Re-run on 2026-10-19 with app 0.1.14 (runtime CPU kernel variants, sweep-chosen
 profile: two decode threads unpinned, `-tb 4`), same phone, model and method:

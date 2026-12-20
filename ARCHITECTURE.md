@@ -1,7 +1,8 @@
 # Architecture
 
-Status: app v0 is built and was exercised on a Pixel 7 (completions and a tool
-call); see [`docs/app.md`](app.md). The rest of this document is the agreed
+Status: app v0.3.0 is built and was exercised on a Pixel 7 (completions, tool
+calls and a v0.3.0 smoke pass on 2026-12-19); see [`docs/app.md`](app.md) and
+[`docs/performance.md`](performance.md). The rest of this document is the agreed
 architecture and its rationale.
 
 ## Three layers

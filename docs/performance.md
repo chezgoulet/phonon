@@ -9,17 +9,32 @@ clear, no model change.
 Model and server for every row:
 
 - `Qwen3.5-2B-Q4_K_M.gguf`, 32,768 context, `-np 1 -fa on`, mmap
-- app 0.4.0 (debug), `llama-server` child of the app
+- app 0.4.0 (debug, pre-reset internal numbering), `llama-server` child of the app
 - screen on, phone on USB power, no fan
 - same prompt, greedy (`temperature: 0`), `max_tokens: 128`,
   `ignore_eos: true`, non-streaming, through the app's own
   `/v1/chat/completions` proxy
 
-## Current numbers (0.1.14)
+## 0.3.0 smoke (2026-12-19)
+
+A single smoke pass on the released v0.3.0 build, Pixel 7, Qwen3.5-2B Q4_K_M at
+32K context (not a benchmark, and not comparable to the dated measurement logs
+below):
+
+- `/health` reported `ready`.
+- Non-streaming chat: **1.204 s** wall, 25 prompt / 9 completion tokens,
+  **40.89 prefill / 14.82 decode tok/s**.
+- **Test this node**: **31.2 s** wall, **93.8 prefill tok/s**,
+  **12.7 decode tok/s**, 1983 prompt / 128 generated, persisted across relaunch.
+
+This one smoke pass on v0.3.0 is distinct from the historical 2026-10-17
+catalog/benchmark runs and the earlier 0.1.x tuning measurements below.
+
+## Historical numbers — app 0.1.14 (measured 2026-10-19)
 
 Re-measured 2026-10-19 on app 0.1.14, the build with runtime CPU kernel variants
 and the sweep-chosen profile (2 decode threads unpinned, `-tb 4`), through the
-app's own endpoint:
+app's own endpoint. Historical, not v0.3.0 numbers:
 
 | Regime | Decode | Prefill |
 |---|---|---|
@@ -32,7 +47,7 @@ Peak resident set during the agent turn: 2,667 MB. Battery 23.3 → 33.2 °C acr
 the sustained run. Full method and the harness's threshold caveat:
 [`sustained-load.md`](sustained-load.md).
 
-## Current numbers (0.1.7)
+## Historical numbers — app 0.1.7
 
 The build now targets ARMv8.2 with dot-product instructions, and prefill has its
 own thread count. Pixel 7, Qwen3.5-2B Q4_K_M, 32K context, 128 greedy tokens
@@ -221,7 +236,8 @@ debug-only held-static control (`Settings.debugHoldMarkWhileGenerating`, shown
 under Settings → Performance only in debug builds). The shipped
 `animateAvatarWhileGenerating` default was not changed.
 
-Method: Pixel 7 (`panther`), app 0.2.2 debug (versionCode 22), Qwen3.5-2B
+Method: Pixel 7 (`panther`), pre-release internal app 0.2.2 debug (versionCode
+22; historical internal build, not the released v0.3.0), Qwen3.5-2B
 Q4_K_M, 32K context, visible/top-app, 2 threads on cores 6-7, `-tb 4`, mmap,
 screen on, USB power. One 128-token greedy request through the app's own
 `/v1/chat/completions` per arm (`temperature: 0`, `ignore_eos: true`,
@@ -251,7 +267,9 @@ does not justify hiding the mark while serving; charger-gating adds complexity
 for no measured benefit. This is a recommendation only — the shipped default
 remains off until the owner decides.
 
-Device pass on the same build:
+Device pass on the same build (a separate debug-build pass; the released v0.3.0
+smoke at the top of this page recorded `31.2 s wall`, `93.8 prefill tok/s`,
+`12.7 decode tok/s`, `1983 prompt / 128 generated`):
 
 - Serve → **Test this node** ran through the UI and showed `31.8 s wall`,
   `prefill 91.8 tok/s`, `decode 12.6 tok/s`, `1983 prompt tokens · 128

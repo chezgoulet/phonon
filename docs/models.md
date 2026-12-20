@@ -16,11 +16,23 @@ review, not by a generator.
 
 ## Catalog
 
-Decode is 128 greedy tokens, `temperature: 0`, `ignore_eos: true`, through
-llama.cpp `797de63` with `GGML_CPU_REPACK=ON`, 2 threads pinned to cores 6-7 on
-the reference Pixel 7 (`panther`, serial `<device-serial>`, 7.83 GB reported
-RAM). **Measured 2026-10-17.** Two back-to-back runs per model, reported as
-run 1 / run 2.
+The table below was **measured 2026-10-17** on llama.cpp `797de63` with
+`GGML_CPU_REPACK=ON`, 2 threads pinned to cores 6-7 on the reference Pixel 7
+(`panther`, serial `<device-serial>`, 7.83 GB reported RAM). It is a historical
+measurement set: the v0.3.0 pin is llama.cpp `e9be3d8` with `-fit off`, and
+these rows have not been re-measured on it. Decode is 128 greedy tokens,
+`temperature: 0`, `ignore_eos: true`; two back-to-back runs per model, reported
+as run 1 / run 2.
+
+### 0.3.0 smoke (2026-12-19)
+
+One smoke pass on the released v0.3.0 build, Pixel 7, Qwen3.5-2B Q4_K_M at 32K
+context (not a benchmark; do not compare it to the table's 128-token runs):
+`/health` reported `ready`; a non-streaming chat took **1.204 s** for 25 prompt
+/ 9 completion tokens (40.89 prefill / 14.82 decode tok/s); **Test this node**
+took **31.2 s** wall, 93.8 prefill tok/s, 12.7 decode tok/s, 1983 prompt / 128
+generated, persisted across relaunch. This is distinct from the historical
+2026-10-17 catalog/benchmark runs.
 
 | Family | Model | Quant | Context | Download | Pixel 7 decode | Tier |
 |---|---|---|---:|---:|---|---|

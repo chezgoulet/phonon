@@ -16,20 +16,25 @@ thermal limits.
   resume and size verification. No model is bundled in the APK.
 * Supervises llama.cpp: readiness checks, exponential-backoff restart, a
   bounded log ring, and thermal pause/resume.
-* Reports device telemetry: decode tokens/second, temperature, and a one-button
-  device report (SoC, RAM, Android version, build, model hash, benchmark).
+* Reports honest serving numbers: advertises model capabilities (including
+  tool support), exposes Prometheus metrics at /metrics, and reports queue
+  depth with Retry-After when busy.
+* Includes a one-button device report (SoC, RAM, Android version, build, model
+  hash, benchmark), an on-device benchmark, a long-prompt "Test this node"
+  check, and a one-time update banner after upgrades.
 * Optional kiosk/appliance mode when provisioned as Device Owner, so the phone
   can run unattended without competing apps or an accidental factory reset.
 
 <b>Models</b>
-Models are chosen by the user and fetched from Hugging Face. The default tier
+Phonon offers five model families (Qwen3.5, Gemma 4, MiniCPM5, Granite and
+Nemotron) chosen by the user and fetched from Hugging Face. The default tier
 (Qwen3.5) is Apache-2.0. You own the model file; Phonon only stores it and
 hands it to llama.cpp.
 
 <b>Privacy</b>
 Nothing is sent to the project. There is no analytics, no crash reporting and
-no update check in the app. Network access is used only for (a) the model
-download you initiate and (b) serving the LAN API you configure.
+no network update check in the app. Network access is used only for (a) the
+model download you initiate and (b) serving the LAN API you configure.
 
 <b>Device administration</b>
 To run a phone as an unattended appliance, Phonon can be provisioned as Device
@@ -41,10 +46,9 @@ If you have other device administrators active you can leave Phonon unprivileged
 and still use it as a foreground inference server.
 
 <b>Hardware notes</b>
-Optimised for arm64-v8a phones with 8 GB RAM or more (for example Pixel 7/9).
-On Mali GPUs, serving with the screen off is a documented limitation of the
-GPU power-management path, so Phonon holds a screen-on wake lock while serving
-and can fall back to CPU inference.
+Requires arm64-v8a and Android 10 (API 29) or newer, with 8 GB of RAM or more
+recommended (for example Pixel 7/9). Phonon ships a CPU-only inference build and
+holds a screen-on wake lock while serving; the GPU path is not shipped.
 
 <b>Licence</b>
 Apache License 2.0. Bundled components and their licences are listed in NOTICE
